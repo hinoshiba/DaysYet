@@ -635,7 +635,7 @@ enum TimeProgressCalculator {
         let schedule = profile.studySchedule.normalized
         let selectedDays = schedule.selectedDates(calendar: calendar)
         let today = calendar.startOfDay(for: now)
-        let elapsedCount = selectedDays.filter { $0 < today }.count
+        let elapsedCount = selectedDays.prefix { $0 < today }.count
         let remainingCount = selectedDays.count - elapsedCount
         let presentation: CountdownPresentation
         let context: String
