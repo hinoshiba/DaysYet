@@ -207,6 +207,36 @@ final class WorkHoursTests: XCTestCase {
         XCTAssertEqual(exactWindow, [try date(5, 18)])
     }
 
+    func testActivityTimelineResetsAtMidnightFollowingASkippedMidnight() throws {
+        var local = calendar
+        local.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Sao_Paulo"))
+        func day(_ number: Int, hour: Int = 0) throws -> Date {
+            try XCTUnwrap(local.date(from: DateComponents(year: 2018, month: 11, day: number, hour: hour)))
+        }
+        // Nov 4 began at 01:00. Nov 5 must still start at 00:00.
+        let skippedMidnight = try day(4, hour: 1)
+        let nextMidnight = try day(5)
+        XCTAssertEqual(local.startOfDay(for: skippedMidnight), skippedMidnight)
+        for kind in MetricKind.activityKinds {
+            var profile = UserProfile.initial
+            profile.updateActivitySchedule(for: kind) {
+                $0.startMinute = 9 * 60
+                $0.endMinute = 18 * 60
+                $0.activeWeekdays = [2]
+            }
+            for (start, expected) in [
+                (try day(3, hour: 23), [skippedMidnight, nextMidnight]),
+                (try day(4, hour: 23), [nextMidnight]),
+                (try day(5), [])
+            ] {
+                let boundaries = TimeProgressCalculator.transitionDates(
+                    for: kind, profile: profile, after: start, through: try day(5, hour: 2), calendar: local
+                )
+                XCTAssertEqual(boundaries, expected, kind.rawValue)
+            }
+        }
+    }
+
     func testOvernightTransitionsIncludePreviousShiftEnd() throws {
         var profile = dailyWorkProfile
         profile.workStartMinute = 22 * 60

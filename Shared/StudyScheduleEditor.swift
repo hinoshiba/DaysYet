@@ -25,20 +25,22 @@ struct StudyScheduleEditor: View {
 
     private var periodStart: Date { schedule.startDate(in: calendar) }
     private var periodEnd: Date { schedule.endDate(in: calendar) }
-    private var selectedDates: [Date] { schedule.selectedDates(calendar: calendar) }
     private var minimumGridWidth: CGFloat { daySize * 7 + 12 }
 
     var body: some View {
+        // Resolve the plan once for both the summary and every visible day.
+        // The value is rebuilt on edits and never survives a change of zone.
+        let selectedDays = Set(schedule.selectedDates(calendar: calendar))
         Group {
 #if os(macOS)
-            macEditor
+            macEditor(selectedDays: selectedDays)
 #else
             Form {
                 planSection
                     .listRowBackground(panelBackground)
                 weekdaySection
                     .listRowBackground(panelBackground)
-                calendarSection
+                calendarSection(selectedDays: selectedDays)
                     .listRowBackground(panelBackground)
             }
             .formStyle(.grouped)
@@ -58,12 +60,12 @@ struct StudyScheduleEditor: View {
     }
 
 #if os(macOS)
-    private var macEditor: some View {
+    private func macEditor(selectedDays: Set<Date>) -> some View {
         HStack(alignment: .top, spacing: 0) {
             Form {
                 planSection
                 Section {
-                    summary
+                    summary(selectedDays: selectedDays)
                 } header: {
                     Text(L10n.text("選んだ学習日", "Your study days"))
                 } footer: {
@@ -86,7 +88,7 @@ struct StudyScheduleEditor: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Divider()
                     monthNavigation
-                    calendarGrid
+                    calendarGrid(selectedDays: selectedDays)
                     Text(dateSelectionHelp)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -272,13 +274,13 @@ struct StudyScheduleEditor: View {
         .accessibilityIdentifier("study.weekday.\(weekday)")
     }
 
-    private var calendarSection: some View {
+    private func calendarSection(selectedDays: Set<Date>) -> some View {
         Section {
             VStack(alignment: .leading, spacing: 12) {
-                summary
+                summary(selectedDays: selectedDays)
                 Divider()
                 monthNavigation
-                calendarGrid
+                calendarGrid(selectedDays: selectedDays)
             }
             .listRowInsets(EdgeInsets(top: 14, leading: 8, bottom: 12, trailing: 8))
         } header: {
@@ -291,10 +293,10 @@ struct StudyScheduleEditor: View {
         }
     }
 
-    private var calendarGrid: some View {
+    private func calendarGrid(selectedDays: Set<Date>) -> some View {
         GeometryReader { geometry in
             ScrollView(.horizontal) {
-                monthGrid
+                monthGrid(selectedDays: selectedDays)
                     .frame(width: max(geometry.size.width, minimumGridWidth))
             }
             .scrollIndicators(.hidden)
@@ -303,9 +305,9 @@ struct StudyScheduleEditor: View {
         .frame(height: 24 + CGFloat(monthRowCount) * (daySize + 2))
     }
 
-    private var summary: some View {
-        let count = selectedDates.count
-        let includesToday = schedule.isSelected(.now, calendar: calendar)
+    private func summary(selectedDays: Set<Date>) -> some View {
+        let count = selectedDays.count
+        let includesToday = selectedDays.contains(calendar.startOfDay(for: .now))
         return VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Text("\(count)")
@@ -360,8 +362,15 @@ struct StudyScheduleEditor: View {
         .accessibilityIdentifier("study.calendar.\(identifier)")
     }
 
-    private var monthGrid: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: daySize), spacing: 2), count: 7), spacing: 2) {
+    private func monthGrid(selectedDays: Set<Date>) -> some View {
+        let start = periodStart
+        let end = periodEnd
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.locale = Locale(identifier: L10n.isJapanese ? "ja_JP" : "en_US")
+        formatter.dateStyle = .full
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: daySize), spacing: 2), count: 7), spacing: 2) {
             ForEach(weekdays, id: \.self) { weekday in
                 Text(shortWeekdayName(weekday))
                     .font(.caption.weight(.medium))
@@ -371,7 +380,8 @@ struct StudyScheduleEditor: View {
             }
             ForEach(0..<(monthRowCount * 7), id: \.self) { index in
                 if let date = dateForCell(index) {
-                    dateButton(date)
+                    dateButton(date, selected: selectedDays.contains(date),
+                               inRange: date >= start && date <= end, formatter: formatter)
                 } else {
                     Color.clear.frame(height: daySize)
                         .accessibilityHidden(true)
@@ -380,9 +390,9 @@ struct StudyScheduleEditor: View {
         }
     }
 
-    private func dateButton(_ date: Date) -> some View {
-        let selected = schedule.isSelected(date, calendar: calendar)
-        let inRange = date >= periodStart && date <= periodEnd
+    private func dateButton(
+        _ date: Date, selected: Bool, inRange: Bool, formatter: DateFormatter
+    ) -> some View {
         let isToday = calendar.isDateInToday(date)
         return Button {
             schedule.toggleDate(date, calendar: calendar)
@@ -407,7 +417,7 @@ struct StudyScheduleEditor: View {
         }
         .buttonStyle(.plain)
         .disabled(!inRange)
-        .accessibilityLabel(dateAccessibilityLabel(date, isToday: isToday))
+        .accessibilityLabel(formatter.string(from: date) + (isToday ? L10n.text("、今日", ", today") : ""))
         .accessibilityValue(inRange ? selectionValue(selected) : L10n.text("期間外", "Outside the plan"))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("study.calendar.day.\(StudySchedule.dayKey(date, calendar: calendar))")
@@ -496,14 +506,5 @@ struct StudyScheduleEditor: View {
         let japanese = ["日曜日", "月曜日", "火曜日", "水曜日", "木曜日", "金曜日", "土曜日"]
         let english = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
         return L10n.isJapanese ? japanese[weekday - 1] : english[weekday - 1]
-    }
-
-    private func dateAccessibilityLabel(_ date: Date, isToday: Bool) -> String {
-        let formatter = DateFormatter()
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-        formatter.locale = Locale(identifier: L10n.isJapanese ? "ja_JP" : "en_US")
-        formatter.dateStyle = .full
-        return formatter.string(from: date) + (isToday ? L10n.text("、今日", ", today") : "")
     }
 }
