@@ -24,6 +24,27 @@ final class StudyScheduleTests: XCTestCase {
                       activeWeekdays: weekdays, calendar: calendar)
     }
 
+    func testRepeatingScheduleMatchesCivilDayChecksWithAndWithoutOverrides() throws {
+        var local = calendar
+        local.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        let start = try date(1, month: 3, in: local)
+        let end = try date(30, month: 11, in: local)
+        for weekdays: Set<Int> in [[], [1, 3, 6], Set(1...7)] {
+            var plan = StudySchedule(startDate: start, endDate: end, activeWeekdays: weekdays, calendar: local)
+            for _ in 0..<2 {
+                var expected: [Date] = []
+                var day = start
+                while day <= end {
+                    if plan.isSelected(day, calendar: local) { expected.append(day) }
+                    day = try XCTUnwrap(local.date(byAdding: .day, value: 1, to: day))
+                }
+                XCTAssertEqual(plan.selectedDates(calendar: local), expected)
+                plan.toggleDate(start, calendar: local)
+                plan.toggleDate(end, calendar: local)
+            }
+        }
+    }
+
     func testWeekStartChangesCalendarOrderWithoutChangingSelectedDates() throws {
         var plan = try schedule()
         plan.toggleDate(try date(8), calendar: calendar)

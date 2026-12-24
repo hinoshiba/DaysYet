@@ -98,10 +98,17 @@ struct StudySchedule: Codable, Equatable, Sendable {
         let end = schedule.endDate(in: calendar)
         var day = schedule.startDate(in: calendar)
         var selected: [Date] = []
+        let hasExceptions = !schedule.addedDays.isEmpty || !schedule.excludedDays.isEmpty
+        if !hasExceptions && schedule.activeWeekdays.isEmpty { return [] }
         // Bound iteration even for hostile decoded dates or unusual calendars.
         for _ in 0..<Self.maximumDayCount {
             guard day <= end else { break }
-            if schedule.contains(day, calendar: calendar) { selected.append(day) }
+            // The loop already bounds the civil dates. Only exception lookups
+            // need a formatted day key for each day in a repeating schedule.
+            let isSelected = hasExceptions
+                ? schedule.contains(day, calendar: calendar)
+                : schedule.activeWeekdays.contains(calendar.component(.weekday, from: day))
+            if isSelected { selected.append(day) }
             guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
             // Midnight can be skipped by DST. Return to midnight on the next
             // ordinary day rather than carrying that day's 01:00 forward.
