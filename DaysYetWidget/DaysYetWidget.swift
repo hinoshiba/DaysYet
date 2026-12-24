@@ -3,7 +3,7 @@ import SwiftUI
 import WidgetKit
 
 struct DaysYetTimelineEntry: TimelineEntry {
-    let date: Date
+    var date: Date
     let configuration: DaysYetConfigurationIntent
     let profile: UserProfile
     let layout: WidgetLayout
@@ -72,9 +72,13 @@ struct DaysYetTimelineProvider: AppIntentTimelineProvider {
             )
         }
 
-        let entries = Set(entryDates)
-            .sorted()
-            .map { makeEntry(date: $0, configuration: configuration, profile: profile) }
+        // Selection, layout, theme and colors are constant for this timeline.
+        // Resolve them once, then change only the clock in each value copy.
+        let entries = Set(entryDates).sorted().map { date in
+            var entry = firstEntry
+            entry.date = date
+            return entry
+        }
         return Timeline(entries: entries, policy: .after(refreshDate))
     }
 

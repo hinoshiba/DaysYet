@@ -614,7 +614,8 @@ enum TimeProgressCalculator {
         let schedule = profile.activitySchedule(for: kind).normalized
         guard !schedule.activeWeekdays.isEmpty else { return [] }
         let today = calendar.startOfDay(for: now)
-        var day = calendar.date(byAdding: .day, value: -1, to: today) ?? today
+        var day = calendar.date(byAdding: .day, value: -1, to: today)
+            .map { calendar.startOfDay(for: $0) } ?? today
         var dates = Set<Date>()
         while day <= end {
             var boundaries = [day]
@@ -625,7 +626,11 @@ enum TimeProgressCalculator {
             for date in boundaries where date > now && date <= end {
                 dates.insert(date)
             }
-            guard let nextDay = calendar.date(byAdding: .day, value: 1, to: day), nextDay > day else { break }
+            // A civil day may begin at 01:00. Do not carry that hour into
+            // later reset boundaries or miss a shift that starts at midnight.
+            guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+            let nextDay = calendar.startOfDay(for: next)
+            guard nextDay > day else { break }
             day = nextDay
         }
         return dates.sorted()
