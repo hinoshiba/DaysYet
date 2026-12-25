@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// A finite set of planned study days, not a record of completed sessions.
 /// Civil-day keys keep a chosen date on the same date when the device travels.
@@ -11,6 +12,36 @@ struct StudySchedule: Codable, Equatable, Sendable {
     var excludedDays: Set<String>
     private var startDay: String
     private var endDay: String
+
+    /// The selected dates and the inclusive end belong to the same normalized plan.
+    struct ResolvedDays: Sendable {
+        let dates: [Date]
+        let end: Date
+    }
+
+    private struct Rules: Equatable, Sendable {
+        let start, end: String
+        let weekdays: Set<Int>
+        let added, excluded: Set<String>
+    }
+
+    private var rules: Rules {
+        Rules(start: startDay, end: endDay, weekdays: activeWeekdays, added: addedDays, excluded: excludedDays)
+    }
+
+    // Value copies can share this one entry. Neither the cache nor the plan's
+    // display name participates in date resolution. No process-wide profile state.
+    private struct CacheEntry: Sendable {
+        let rules: Rules
+        let calendar: Calendar
+        let days: ResolvedDays
+    }
+
+    private var cache = OSAllocatedUnfairLock<CacheEntry?>(initialState: nil)
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.name == rhs.name && lhs.rules == rhs.rules
+    }
 
     /// DatePicker bridges use the device's current time zone. Storage uses dates
     /// on the Gregorian calendar, independent of that time zone and locale.
@@ -93,21 +124,42 @@ struct StudySchedule: Codable, Equatable, Sendable {
     }
 
     func selectedDates(calendar: Calendar = .autoupdatingCurrent) -> [Date] {
+        resolvedDays(calendar: calendar).dates
+    }
+
+    func resolvedDays(calendar: Calendar) -> ResolvedDays {
+        var local = Self.gregorianCalendar(calendar)
+        // Freeze an autoupdating zone so a cached entry cannot silently follow
+        // a later time zone change while its dates stay in the original zone.
+        if local.timeZone == .autoupdatingCurrent { local.timeZone = .current }
+        let key = rules
+        if let hit = cache.withLock({ $0 }), hit.rules == key, hit.calendar == local {
+            return hit.days
+        }
+
+        // Compute outside the lock. A concurrent miss can only replace the
+        // cache entry for a future call, never the result returned to this one.
         let schedule = normalized
-        let calendar = Self.gregorianCalendar(calendar)
-        let end = schedule.endDate(in: calendar)
-        var day = schedule.startDate(in: calendar)
+        let end = schedule.endDate(in: local)
+        let result = ResolvedDays(dates: schedule.collectDays(through: end, calendar: local), end: end)
+        let entry = CacheEntry(rules: key, calendar: local, days: result)
+        cache.withLock { $0 = entry }
+        return result
+    }
+
+    private func collectDays(through end: Date, calendar: Calendar) -> [Date] {
+        var day = startDate(in: calendar)
         var selected: [Date] = []
-        let hasExceptions = !schedule.addedDays.isEmpty || !schedule.excludedDays.isEmpty
-        if !hasExceptions && schedule.activeWeekdays.isEmpty { return [] }
+        let hasExceptions = !addedDays.isEmpty || !excludedDays.isEmpty
+        if !hasExceptions && activeWeekdays.isEmpty { return [] }
         // Bound iteration even for hostile decoded dates or unusual calendars.
         for _ in 0..<Self.maximumDayCount {
             guard day <= end else { break }
             // The loop already bounds the civil dates. Only exception lookups
             // need a formatted day key for each day in a repeating schedule.
             let isSelected = hasExceptions
-                ? schedule.contains(day, calendar: calendar)
-                : schedule.activeWeekdays.contains(calendar.component(.weekday, from: day))
+                ? contains(day, calendar: calendar)
+                : activeWeekdays.contains(calendar.component(.weekday, from: day))
             if isSelected { selected.append(day) }
             guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
             // Midnight can be skipped by DST. Return to midnight on the next
