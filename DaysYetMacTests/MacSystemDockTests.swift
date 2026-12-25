@@ -99,6 +99,85 @@ final class MacSystemDockTests: XCTestCase {
     }
 
     @MainActor
+    func testOneEditPassCombinesPlacementResetAndMetricChanges() async throws {
+        try await withPreferences { preferences, _ in
+            preferences.edge = .left
+            let store = ProfileStore(profile: .initial, saveProfile: { _ in })
+            var batches: [[MetricKind]] = []
+            let controller = MacSystemDockController(store: store, preferences: preferences,
+                openSettings: { XCTFail("Unexpected settings") }, readDockEdge: { .right },
+                present: { batches.append($0.map(\.snapshot.kind)) })
+            controller.start()
+            defer { controller.stop() }
+            XCTAssertTrue(batches.isEmpty)
+
+            XCTAssertTrue(preferences.selectEdge(.right, dockEdge: .right))
+            store.addMacDashboardMetric()
+            store.setDashboardMetric(.activity, at: 0)
+            XCTAssertTrue(batches.isEmpty)
+            await flushEdits()
+            XCTAssertEqual(batches, [store.profile.macDashboardMetrics])
+
+            batches.removeAll()
+            preferences.reset()
+            await flushEdits()
+            XCTAssertEqual(batches, [store.profile.macDashboardMetrics])
+            store.removeMacDashboardMetric(at: 3)
+            await flushEdits()
+            XCTAssertEqual(batches.count, 2)
+            XCTAssertEqual(batches.last, store.profile.macDashboardMetrics)
+        }
+    }
+
+    @MainActor
+    func testQueuedEditsCannotDelayAccessRevocationOrOutliveStop() async throws {
+        try await withPreferences { _, defaults in
+            var permission = true
+            let preferences = MacWidgetPreferences(defaults: defaults, supportsSystemDock: true,
+                readDockPermission: { permission })
+            preferences.edge = .right
+            var opacities: [Double] = []
+            var removals = 0
+            let controller = MacSystemDockController(store: ProfileStore(profile: .initial, saveProfile: { _ in }),
+                preferences: preferences, openSettings: { XCTFail("Unexpected settings") }, readDockEdge: { .right },
+                present: { batch in
+                    if let first = batch.first { opacities.append(first.opacity) }
+                    else { removals += 1 }
+                })
+            controller.start()
+            preferences.scale = 1.2
+            controller.setDragging(true)
+            controller.setLanding(true)
+            XCTAssertEqual(opacities, [1, 0.22, 0])
+            permission = false
+            controller.synchronizeLocation()
+            XCTAssertEqual(removals, 1)
+            XCTAssertTrue(preferences.dockPermissionRequired)
+            await flushEdits()
+            XCTAssertEqual(removals, 1)
+            XCTAssertEqual(opacities.count, 3)
+
+            permission = true
+            controller.setLanding(false)
+            controller.setDragging(false)
+            preferences.edge = .right
+            controller.stop()
+            await flushEdits()
+            XCTAssertEqual(opacities.count, 3)
+            controller.start()
+            XCTAssertEqual(opacities.last, 1)
+            controller.stop()
+        }
+    }
+
+    @MainActor
+    private func flushEdits() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+    }
+
+    @MainActor
     func testEveryConfiguredCircleGetsATileAndLiveEditsUpdateTheTileList() async throws {
         try await withPreferences { preferences, _ in
             let store = ProfileStore(profile: .initial, saveProfile: { _ in })

@@ -24,6 +24,7 @@ final class MacSystemDockController {
     private var locationTimer: Timer?
     var observesDockLocation: Bool { locationTimer?.isValid == true }
     private var started = false
+    private var refreshPending = false
     private var isPresenting = false
     private var isDragging = false
     private var isLanding = false
@@ -51,11 +52,11 @@ final class MacSystemDockController {
         self.isChangingPlacement = isChangingPlacement
         self.accessRevoked = accessRevoked
         self.presenter = present
-        preferences.objectWillChange.receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.refresh() }
+        preferences.objectWillChange
+            .sink { [weak self] _ in self?.scheduleEditRefresh() }
             .store(in: &subscriptions)
-        store.$profile.dropFirst().receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.refresh() }
+        store.$profile.dropFirst()
+            .sink { [weak self] _ in self?.scheduleEditRefresh() }
             .store(in: &subscriptions)
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
             .receive(on: DispatchQueue.main)
@@ -65,6 +66,19 @@ final class MacSystemDockController {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.refresh() }
             .store(in: &subscriptions)
+    }
+
+    // Both models publish on the main actor before assigning their values.
+    // A single edit (especially Reset) can publish many times. Render its
+    // final state once, leaving explicit refreshes and access checks immediate.
+    private func scheduleEditRefresh() {
+        guard started, !refreshPending else { return }
+        refreshPending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.refreshPending else { return }
+            self.refreshPending = false
+            self.refresh()
+        }
     }
 
     func start() {
@@ -90,6 +104,7 @@ final class MacSystemDockController {
 
     func stop() {
         started = false
+        refreshPending = false
         timer?.invalidate()
         timer = nil
         locationTimer?.invalidate()
