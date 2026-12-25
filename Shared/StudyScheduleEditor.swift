@@ -1,5 +1,34 @@
 import SwiftUI
 
+/// Lay out the real local dates of the visible month once. If a time-zone
+/// change skipped a date, the next date still belongs under its own weekday.
+struct StudyMonthGrid {
+    let cells: [Date?]
+    var rows: Int { cells.count / 7 }
+
+    init(containing date: Date, calendar: Calendar) {
+        guard let month = calendar.dateInterval(of: .month, for: date) else {
+            cells = []
+            return
+        }
+        var days: [Date?] = []
+        days.reserveCapacity(42)
+        var day = month.start
+        for _ in 0..<31 {
+            guard day < month.end else { break }
+            let column = (calendar.component(.weekday, from: day) - calendar.firstWeekday + 7) % 7
+            while days.count % 7 != column { days.append(nil) }
+            days.append(day)
+            guard let next = calendar.date(byAdding: .day, value: 1, to: day) else { break }
+            let midnight = calendar.startOfDay(for: next)
+            guard midnight > day else { break }
+            day = midnight
+        }
+        while !days.count.isMultiple(of: 7) { days.append(nil) }
+        cells = days
+    }
+}
+
 /// The same calendar interaction is used by the iOS and macOS editors.
 /// This view owns its Form; the presenting view supplies navigation and dismissal.
 struct StudyScheduleEditor: View {
@@ -294,15 +323,16 @@ struct StudyScheduleEditor: View {
     }
 
     private func calendarGrid(selectedDays: Set<Date>) -> some View {
-        GeometryReader { geometry in
+        let month = StudyMonthGrid(containing: visibleMonth, calendar: calendar)
+        return GeometryReader { geometry in
             ScrollView(.horizontal) {
-                monthGrid(selectedDays: selectedDays)
+                monthGrid(month, selectedDays: selectedDays)
                     .frame(width: max(geometry.size.width, minimumGridWidth))
             }
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         }
-        .frame(height: 24 + CGFloat(monthRowCount) * (daySize + 2))
+        .frame(height: 24 + CGFloat(month.rows) * (daySize + 2))
     }
 
     private func summary(selectedDays: Set<Date>) -> some View {
@@ -362,9 +392,8 @@ struct StudyScheduleEditor: View {
         .accessibilityIdentifier("study.calendar.\(identifier)")
     }
 
-    private func monthGrid(selectedDays: Set<Date>) -> some View {
-        let start = periodStart
-        let end = periodEnd
+    private func monthGrid(_ month: StudyMonthGrid, selectedDays: Set<Date>) -> some View {
+        let period = schedule.localPeriod(in: calendar)
         let formatter = DateFormatter()
         formatter.calendar = calendar
         formatter.timeZone = calendar.timeZone
@@ -378,10 +407,11 @@ struct StudyScheduleEditor: View {
                     .frame(height: 22)
                     .accessibilityHidden(true)
             }
-            ForEach(0..<(monthRowCount * 7), id: \.self) { index in
-                if let date = dateForCell(index) {
+            ForEach(month.cells.indices, id: \.self) { index in
+                if let date = month.cells[index] {
                     dateButton(date, selected: selectedDays.contains(date),
-                               inRange: date >= start && date <= end, formatter: formatter)
+                               inRange: !period.isEmpty && date >= period.start && date <= period.end,
+                               formatter: formatter)
                 } else {
                     Color.clear.frame(height: daySize)
                         .accessibilityHidden(true)
@@ -430,24 +460,6 @@ struct StudyScheduleEditor: View {
         formatter.timeZone = calendar.timeZone
         formatter.setLocalizedDateFormatFromTemplate("yMMMM")
         return formatter.string(from: visibleMonth)
-    }
-
-    private var leadingBlankDays: Int {
-        let weekday = calendar.component(.weekday, from: monthStart(for: visibleMonth))
-        return (weekday - calendar.firstWeekday + 7) % 7
-    }
-
-    private var monthDayCount: Int {
-        calendar.range(of: .day, in: .month, for: visibleMonth)?.count ?? 0
-    }
-
-    private var monthRowCount: Int { (leadingBlankDays + monthDayCount + 6) / 7 }
-
-    private func dateForCell(_ index: Int) -> Date? {
-        let offset = index - leadingBlankDays
-        guard (0..<monthDayCount).contains(offset) else { return nil }
-        return calendar.date(byAdding: .day, value: offset, to: monthStart(for: visibleMonth))
-            .map { calendar.startOfDay(for: $0) }
     }
 
     private func monthStart(for date: Date) -> Date {

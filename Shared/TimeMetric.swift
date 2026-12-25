@@ -568,12 +568,11 @@ enum TimeProgressCalculator {
             let start = profile.customTargetStartDate
             return DateInterval(start: start, end: max(profile.customTargetDate, start.addingTimeInterval(1)))
         case .study:
-            let schedule = profile.studySchedule.normalized
-            let start = schedule.startDate(in: calendar)
-            let end = schedule.endDate(in: calendar)
-            let exclusiveEnd = calendar.date(byAdding: .day, value: 1, to: end)
-                .map { calendar.startOfDay(for: $0) } ?? end
-            return DateInterval(start: start, end: max(exclusiveEnd, start))
+            let period = profile.studySchedule.localPeriod(in: calendar)
+            if period.isEmpty { return DateInterval(start: period.start, duration: 0) }
+            let exclusiveEnd = calendar.date(byAdding: .day, value: 1, to: period.end)
+                .map { calendar.startOfDay(for: $0) } ?? period.end
+            return DateInterval(start: period.start, end: max(exclusiveEnd, period.start))
         case .activity, .workday:
             return activityInterval(schedule: profile.activitySchedule(for: kind), now: now, calendar: calendar)
                 ?? DateInterval(start: now, duration: 0)
@@ -590,11 +589,10 @@ enum TimeProgressCalculator {
     ) -> [Date] {
         guard end > now else { return [] }
         if kind == .study {
-            let schedule = profile.studySchedule.normalized
-            let lastDay = schedule.endDate(in: calendar)
-            let lastBoundary = calendar.date(byAdding: .day, value: 1, to: lastDay)
-                .map { calendar.startOfDay(for: $0) } ?? lastDay
-            var day = max(calendar.startOfDay(for: now), schedule.startDate(in: calendar))
+            let period = dateInterval(for: .study, profile: profile, now: now, calendar: calendar)
+            guard period.duration > 0 else { return [] }
+            let lastBoundary = period.end
+            var day = max(calendar.startOfDay(for: now), period.start)
             var boundaries: [Date] = []
             for _ in 0...StudySchedule.maximumDayCount {
                 guard day <= end, day <= lastBoundary else { break }
