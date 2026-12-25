@@ -22,6 +22,7 @@ final class MacSystemDockController {
     private var subscriptions = Set<AnyCancellable>()
     private var timer: Timer?
     private var locationTimer: Timer?
+    var observesDockLocation: Bool { locationTimer?.isValid == true }
     private var started = false
     private var isPresenting = false
     private var isDragging = false
@@ -73,8 +74,9 @@ final class MacSystemDockController {
         if presenter == nil { host.removeStaleRegistrations() }
         started = true
         refresh()
-        // A Dock can move while DaysYet is on another edge. Check its location
-        // independently of the 30-second tile redraw timer.
+        // Keep startup migration and explicit refreshes for ordinary rails.
+        // Only native tiles can follow a Dock move between screen changes.
+        guard started, preferences.supportsSystemDock, !observesDockLocation else { return }
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.started else { return }
@@ -115,7 +117,7 @@ final class MacSystemDockController {
         }
         isPresenting = true
         present(presentations)
-        guard preferences.isInSystemDock else { return }
+        guard started, preferences.isVisible, preferences.isInSystemDock else { return }
         if timer == nil {
             let timer = Timer(timeInterval: 30, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.refresh() }
@@ -134,10 +136,14 @@ final class MacSystemDockController {
     func synchronizeLocation() {
         // Revocation also applies during a drag or landing; it cannot wait for
         // the gesture to finish or for the next tile refresh.
-        if preferences.canUseSystemDock {
-            preferences.clearDockPermissionNotice()
-        } else if preferences.isInSystemDock {
-            rejectDockAccess()
+        // A different edge needs no permission probe. Reconciliation below
+        // checks a new insertion and present(_:) checks it again at handoff.
+        if preferences.isInSystemDock || preferences.dockPermissionRequired {
+            if preferences.canUseSystemDock {
+                preferences.clearDockPermissionNotice()
+            } else if preferences.isInSystemDock {
+                rejectDockAccess()
+            }
         }
         // Held previews and landing animations own their geometry until they
         // finish. Never turn a preview into a committed move mid-gesture.
