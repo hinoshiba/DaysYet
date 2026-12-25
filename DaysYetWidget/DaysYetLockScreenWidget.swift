@@ -167,7 +167,7 @@ struct DaysYetLockScreenWidgetEntryView: View {
 }
 
 struct DaysYetLockScreenWidget: Widget {
-    let kind = "com.hinoshiba.daysyet.widget.lock-screen"
+    let kind = WidgetTimelineKind.lockScreen.rawValue
 
     var body: some WidgetConfiguration {
         AppIntentConfiguration(

@@ -325,7 +325,7 @@ private struct WidgetMetricRow: View {
 }
 
 struct DaysYetWidget: Widget {
-    let kind = "com.hinoshiba.daysyet.widget.progress"
+    let kind = WidgetTimelineKind.progress.rawValue
 
     var body: some WidgetConfiguration {
         AppIntentConfiguration(

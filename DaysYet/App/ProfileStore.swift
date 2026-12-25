@@ -1,6 +1,8 @@
 import Foundation
 import SwiftUI
+#if os(iOS)
 import WidgetKit
+#endif
 
 @MainActor
 final class ProfileStore: ObservableObject {
@@ -8,7 +10,7 @@ final class ProfileStore: ObservableObject {
     @Published private var retryLoad: (() -> UserProfile?)?
     var needsRecovery: Bool { retryLoad != nil }
 
-    private let saveProfile: (UserProfile) -> Void
+    private let saveProfile: (UserProfile, UserProfile) -> Void
     private let resetProfile: () -> Void
 
 #if DEBUG
@@ -23,18 +25,32 @@ final class ProfileStore: ObservableObject {
         launchArguments: [String]? = nil,
         resetProfile: @escaping () -> Void = {
             ProfileRepository.reset()
+#if os(iOS)
             WidgetCenter.shared.reloadAllTimelines()
+#endif
         },
-        saveProfile: @escaping (UserProfile) -> Void = {
-            ProfileRepository.save($0)
-            WidgetCenter.shared.reloadAllTimelines()
-        }
+        saveProfile: ((UserProfile) -> Void)? = nil
     ) {
+        let persist: (UserProfile, UserProfile) -> Void = { old, updated in
+            // Drafts and injected stores own persistence and never notify WidgetKit.
+            if let saveProfile { return saveProfile(updated) }
+            ProfileRepository.save(updated)
+#if os(iOS)
+            let affected = WidgetTimelineKind.affected(from: old, to: updated)
+            if affected.count == WidgetTimelineKind.allCases.count {
+                WidgetCenter.shared.reloadAllTimelines()
+            } else {
+                for kind in WidgetTimelineKind.allCases where affected.contains(kind) {
+                    WidgetCenter.shared.reloadTimelines(ofKind: kind.rawValue)
+                }
+            }
+#endif
+        }
 #if DEBUG
         let arguments = appliesLaunchArguments ? (launchArguments ?? ProcessInfo.processInfo.arguments) : []
         // Sample sessions must neither read nor replace a saved profile or reload real widgets.
         let usesSample = Self.usesSampleProfile(arguments)
-        self.saveProfile = usesSample ? { _ in } : saveProfile
+        self.saveProfile = usesSample ? { _, _ in } : persist
         self.resetProfile = usesSample ? {} : resetProfile
         if arguments.contains("--screenshot-onboarding") {
             var screenshotProfile = UserProfile.initial
@@ -91,7 +107,7 @@ final class ProfileStore: ObservableObject {
             return
         }
 #else
-        self.saveProfile = saveProfile
+        self.saveProfile = persist
         self.resetProfile = resetProfile
 #endif
         guard var loaded = profile() else {
@@ -147,8 +163,9 @@ final class ProfileStore: ObservableObject {
         // Re-selecting an existing value should not redraw views, rewrite the
         // App Group profile or request another widget timeline.
         guard updated.hasSupportedDates, updated != profile else { return }
+        let previous = profile
         profile = updated
-        saveProfile(updated)
+        saveProfile(previous, updated)
     }
 
     func setDashboardMetric(_ metric: MetricKind, at index: Int) {

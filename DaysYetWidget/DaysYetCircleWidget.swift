@@ -77,7 +77,7 @@ struct DaysYetCircleWidgetEntryView: View {
 }
 
 struct DaysYetCircleWidget: Widget {
-    let kind = "com.hinoshiba.daysyet.widget.circles"
+    let kind = WidgetTimelineKind.circles.rawValue
 
     var body: some WidgetConfiguration {
         AppIntentConfiguration(
