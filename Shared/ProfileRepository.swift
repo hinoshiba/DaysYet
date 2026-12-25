@@ -4,9 +4,14 @@ enum ProfileRepository {
     static let appGroupIdentifier = "group.com.hinoshiba.daysyet"
     private static let profileKey = "user-profile-v1"
 
-    /// A widget is read-only and may use placeholders while the app offers recovery.
-    static func load() -> UserProfile {
-        read() ?? .initial
+    /// Gallery previews use sample values without opening the shared store.
+    /// An installed widget is read-only and can fall back during recovery.
+    static func loadForWidget(
+        isPreview: Bool,
+        readProfile: () -> UserProfile? = { read() }
+    ) -> UserProfile {
+        if isPreview { return .initial }
+        return readProfile() ?? .initial
     }
 
     /// Only a missing key is a fresh install. Keep an unreadable value intact

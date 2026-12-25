@@ -15,6 +15,12 @@ enum CircleWidgetSize: String, CaseIterable, Identifiable {
 
     var capacity: Int { self == .small ? 4 : CircleWidgetSettings.maximumCount }
 
+    /// Apply the limit after resolving the entire selection. Hidden slots
+    /// can influence onboarding substitutions but need no timeline data.
+    func visibleMetrics(_ resolved: [MetricKind]) -> [MetricKind] {
+        resolved.count <= capacity ? resolved : Array(resolved.prefix(capacity))
+    }
+
     init(family: WidgetFamily) {
         switch family {
         case .systemMedium: self = .medium

@@ -13,23 +13,37 @@ struct DaysYetCircleTimelineEntry: TimelineEntry {
 
 struct DaysYetCircleTimelineProvider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> DaysYetCircleTimelineEntry {
-        makeEntry(date: .now, configuration: DaysYetCircleConfigurationIntent(), profile: .initial)
+        makeEntry(
+            date: .now,
+            configuration: DaysYetCircleConfigurationIntent(),
+            family: context.family,
+            profile: .initial
+        )
     }
 
     func snapshot(for configuration: DaysYetCircleConfigurationIntent, in context: Context) async -> DaysYetCircleTimelineEntry {
-        makeEntry(date: .now, configuration: configuration)
+        makeEntry(
+            date: .now,
+            configuration: configuration,
+            family: context.family,
+            profile: ProfileRepository.loadForWidget(isPreview: context.isPreview)
+        )
     }
 
     func timeline(for configuration: DaysYetCircleConfigurationIntent, in context: Context) async -> Timeline<DaysYetCircleTimelineEntry> {
         let now = Date.now
         let calendar = Calendar.autoupdatingCurrent
-        let profile = ProfileRepository.load()
-        let firstEntry = makeEntry(date: now, configuration: configuration, profile: profile)
+        let firstEntry = makeEntry(
+            date: now,
+            configuration: configuration,
+            family: context.family,
+            profile: ProfileRepository.loadForWidget(isPreview: context.isPreview)
+        )
         let cadence: WidgetTimelineDates.Cadence = firstEntry.valueStyle == .remaining
             ? .minute : .fiveMinutes
         let schedule = WidgetTimelineDates(
             now: now, calendar: calendar, cadence: cadence,
-            metrics: firstEntry.metrics, profile: profile
+            metrics: firstEntry.metrics, profile: firstEntry.profile
         )
         let entries = schedule.dates.map { date in
             var entry = firstEntry
@@ -42,9 +56,12 @@ struct DaysYetCircleTimelineProvider: AppIntentTimelineProvider {
     private func makeEntry(
         date: Date,
         configuration: DaysYetCircleConfigurationIntent,
-        profile: UserProfile = ProfileRepository.load()
+        family: WidgetFamily,
+        profile: UserProfile
     ) -> DaysYetCircleTimelineEntry {
-        let metrics = configuration.resolvedMetrics(profile: profile)
+        let metrics = CircleWidgetSize(family: family).visibleMetrics(
+            configuration.resolvedMetrics(profile: profile)
+        )
         return DaysYetCircleTimelineEntry(
             date: date,
             profile: profile.widgetInputs(for: metrics),
@@ -62,9 +79,7 @@ struct DaysYetCircleWidgetEntryView: View {
 
     var body: some View {
         CircleWidgetGrid(
-            snapshots: entry.metrics.map {
-                TimeProgressCalculator.snapshot(for: $0, profile: entry.profile, now: entry.date)
-            },
+            snapshots: entry.profile.widgetSnapshots(for: entry.metrics, now: entry.date),
             valueStyle: entry.valueStyle,
             theme: entry.theme,
             size: CircleWidgetSize(family: family),

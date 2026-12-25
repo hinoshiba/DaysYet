@@ -4,7 +4,6 @@ import WidgetKit
 
 struct DaysYetTimelineEntry: TimelineEntry {
     var date: Date
-    let configuration: DaysYetConfigurationIntent
     let profile: UserProfile
     let layout: WidgetLayout
     let metrics: [MetricKind]
@@ -19,7 +18,6 @@ struct DaysYetTimelineProvider: AppIntentTimelineProvider {
         let profile = UserProfile.initial
         return DaysYetTimelineEntry(
             date: .now,
-            configuration: DaysYetConfigurationIntent(),
             profile: profile,
             layout: .rows,
             metrics: [.week, .month, .year],
@@ -31,21 +29,30 @@ struct DaysYetTimelineProvider: AppIntentTimelineProvider {
     }
 
     func snapshot(for configuration: DaysYetConfigurationIntent, in context: Context) async -> DaysYetTimelineEntry {
-        makeEntry(date: .now, configuration: configuration)
+        makeEntry(
+            date: .now,
+            configuration: configuration,
+            family: context.family,
+            profile: ProfileRepository.loadForWidget(isPreview: context.isPreview)
+        )
     }
 
     func timeline(for configuration: DaysYetConfigurationIntent, in context: Context) async -> Timeline<DaysYetTimelineEntry> {
         let now = Date.now
         let calendar = Calendar.autoupdatingCurrent
-        let profile = ProfileRepository.load()
-        let firstEntry = makeEntry(date: now, configuration: configuration, profile: profile)
+        let firstEntry = makeEntry(
+            date: now,
+            configuration: configuration,
+            family: context.family,
+            profile: ProfileRepository.loadForWidget(isPreview: context.isPreview)
+        )
         let needsMinuteUpdates = firstEntry.valueStyle == .remaining
             || (firstEntry.layout == .rows && firstEntry.displayMode.showsLiveCountdown)
         let cadence: WidgetTimelineDates.Cadence = needsMinuteUpdates
             ? .minute : (firstEntry.layout == .circles ? .fiveMinutes : .fifteenMinutes)
         let schedule = WidgetTimelineDates(
             now: now, calendar: calendar, cadence: cadence,
-            metrics: firstEntry.metrics, profile: profile
+            metrics: firstEntry.metrics, profile: firstEntry.profile
         )
         let entries = schedule.dates.map { date in
             var entry = firstEntry
@@ -58,14 +65,17 @@ struct DaysYetTimelineProvider: AppIntentTimelineProvider {
     private func makeEntry(
         date: Date,
         configuration: DaysYetConfigurationIntent,
-        profile: UserProfile = ProfileRepository.load()
+        family: WidgetFamily,
+        profile: UserProfile
     ) -> DaysYetTimelineEntry {
-        let metrics = configuration.resolvedMetrics(profile: profile)
+        let layout = configuration.resolvedLayout(profile: profile)
+        let resolved = configuration.resolvedMetrics(profile: profile)
+        let metrics = layout == .circles
+            ? CircleWidgetSize(family: family).visibleMetrics(resolved) : resolved
         return DaysYetTimelineEntry(
             date: date,
-            configuration: configuration,
             profile: profile.widgetInputs(for: metrics),
-            layout: configuration.resolvedLayout(profile: profile),
+            layout: layout,
             metrics: metrics,
             displayMode: configuration.displayMode.resolved(profileMode: profile.widgetDisplayMode),
             valueStyle: configuration.resolvedValueStyle(profile: profile),
@@ -87,9 +97,7 @@ struct DaysYetWidgetEntryView: View {
         Group {
             if entry.layout == .circles {
                 CircleWidgetGrid(
-                    snapshots: entry.metrics.map {
-                        TimeProgressCalculator.snapshot(for: $0, profile: entry.profile, now: entry.date)
-                    },
+                    snapshots: entry.profile.widgetSnapshots(for: entry.metrics, now: entry.date),
                     valueStyle: entry.valueStyle,
                     theme: entry.theme,
                     size: CircleWidgetSize(family: family),
@@ -106,13 +114,9 @@ struct DaysYetWidgetEntryView: View {
     }
 
     private var rows: some View {
-        VStack(spacing: 0) {
-            ForEach(Array(entry.metrics.prefix(3).enumerated()), id: \.offset) { _, metric in
-                let snapshot = TimeProgressCalculator.snapshot(
-                    for: metric,
-                    profile: entry.profile,
-                    now: entry.date
-                )
+        let snapshots = entry.profile.widgetSnapshots(for: entry.metrics, now: entry.date)
+        return VStack(spacing: 0) {
+            ForEach(Array(snapshots.prefix(3).enumerated()), id: \.offset) { _, snapshot in
                 WidgetMetricRow(
                     snapshot: snapshot,
                     mode: entry.displayMode,
