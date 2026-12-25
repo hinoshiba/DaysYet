@@ -7,6 +7,92 @@ import XCTest
 #endif
 
 final class WidgetLayoutConfigurationTests: XCTestCase {
+    func testWidgetKeepsOnlyInputsOfItsResolvedMetrics() {
+        var profile = UserProfile.initial
+        profile.birthDate = Date(timeIntervalSince1970: 300_000_000)
+        profile.isHealthyLifeConfigured = true
+        profile.healthyLifeYears = 84
+        profile.customTargetName = "Private milestone"
+        profile.customTargetStartDate = Date(timeIntervalSince1970: 1_700_000_000)
+        profile.customTargetDate = Date(timeIntervalSince1970: 1_900_000_000)
+        profile.dailyActivity.name = "Private routine"
+        profile.workActivity.name = "Private work"
+        profile.studySchedule.name = "Private study"
+        profile.weekStartDay = .tuesday
+        profile.circleWidgetSettings.metrics = [.customLife, .workday, .study]
+        profile.dashboardMetrics = [.study, .healthyLife, .customLife]
+
+        let publicOnly = profile.widgetInputs(for: [.week, .month, .year])
+        XCTAssertEqual(publicOnly.weekStartDay, .tuesday)
+        XCTAssertNotEqual(publicOnly.birthDate, profile.birthDate)
+        XCTAssertFalse(publicOnly.isHealthyLifeConfigured)
+        XCTAssertTrue(publicOnly.customTargetName.isEmpty)
+        XCTAssertTrue(publicOnly.dailyActivity.name.isEmpty)
+        XCTAssertTrue(publicOnly.workActivity.name.isEmpty)
+        XCTAssertTrue(publicOnly.studySchedule.name.isEmpty)
+        XCTAssertNotEqual(publicOnly.dashboardMetrics, profile.dashboardMetrics)
+        XCTAssertNotEqual(publicOnly.circleWidgetSettings.metrics, profile.circleWidgetSettings.metrics)
+
+        let target = profile.widgetInputs(for: [.customLife])
+        XCTAssertEqual(target.customTargetName, profile.customTargetName)
+        XCTAssertEqual(target.customTargetDate, profile.customTargetDate)
+        XCTAssertFalse(target.isHealthyLifeConfigured)
+        XCTAssertTrue(target.studySchedule.name.isEmpty)
+        let time = Date(timeIntervalSince1970: 1_750_000_000)
+        for metric in MetricKind.allCases {
+            XCTAssertEqual(
+                TimeProgressCalculator.snapshot(for: metric, profile: profile.widgetInputs(for: [metric]), now: time),
+                TimeProgressCalculator.snapshot(for: metric, profile: profile, now: time), metric.rawValue
+            )
+        }
+
+        profile.isHealthyLifeConfigured = false
+        let disabled = profile.widgetInputs(for: [.healthyLife])
+        XCTAssertNotEqual(disabled.birthDate, profile.birthDate)
+        XCTAssertEqual(TimeProgressCalculator.snapshot(for: .healthyLife, profile: disabled, now: time),
+                       TimeProgressCalculator.snapshot(for: .healthyLife, profile: profile, now: time))
+    }
+
+    func testWidgetCadencesMatchCalendarAndKeepOffGridTransitions() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        var profile = UserProfile.initial
+        profile.workActivity = ActivitySchedule(startMinute: 67, endMinute: 193)
+        let metrics: [MetricKind] = [.week, .month, .workday, .customLife]
+        for month in [3, 11] {
+            let day = month == 3 ? 8 : 1
+            let local = DateComponents(year: 2026, month: month, day: day, hour: 0, minute: 51)
+            let anchor = try XCTUnwrap(calendar.date(from: local))
+            for seconds in [0.0, 19.125] {
+                let now = anchor.addingTimeInterval(seconds)
+                let end = try XCTUnwrap(calendar.date(byAdding: .hour, value: 2, to: now))
+                let target = now.addingTimeInterval(457.5)
+                profile.customTargetStartDate = anchor
+                profile.customTargetDate = target
+                for cadence in WidgetTimelineDates.Cadence.allCases {
+                    var expected: Set<Date> = [now, end]
+                    let first = try XCTUnwrap(calendar.dateInterval(of: .minute, for: now)?.end)
+                    for minute in stride(from: 0, to: 120, by: cadence.rawValue) {
+                        expected.insert(try XCTUnwrap(calendar.date(
+                            byAdding: .minute, value: minute, to: cadence == .minute ? first : now
+                        )))
+                    }
+                    for kind in metrics {
+                        expected.formUnion(TimeProgressCalculator.transitionDates(
+                            for: kind, profile: profile, after: now, through: end, calendar: calendar
+                        ))
+                    }
+                    let schedule = WidgetTimelineDates(
+                        now: now, calendar: calendar, cadence: cadence, metrics: metrics, profile: profile
+                    )
+                    XCTAssertEqual(schedule.dates, expected.sorted())
+                    XCTAssertEqual(schedule.refreshDate, end)
+                    XCTAssertTrue(schedule.dates.contains(target))
+                }
+            }
+        }
+    }
+
     func testPersonalSchedulesAndGoalsUseWidgetPrivacy() {
         XCTAssertEqual(
             Set(MetricKind.allCases.filter(\.hasPersonalWidgetContent)),

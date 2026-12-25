@@ -25,35 +25,18 @@ struct DaysYetCircleTimelineProvider: AppIntentTimelineProvider {
         let calendar = Calendar.autoupdatingCurrent
         let profile = ProfileRepository.load()
         let firstEntry = makeEntry(date: now, configuration: configuration, profile: profile)
-        let refreshDate = calendar.date(byAdding: .hour, value: 2, to: now)
-            ?? now.addingTimeInterval(7_200)
-        var entryDates = [now, refreshDate]
-
-        if firstEntry.valueStyle == .remaining {
-            let nextMinute = calendar.dateInterval(of: .minute, for: now)?.end
-                ?? now.addingTimeInterval(60)
-            entryDates += (0..<120).compactMap {
-                calendar.date(byAdding: .minute, value: $0, to: nextMinute)
-            }
-        } else {
-            entryDates += (1..<24).compactMap {
-                calendar.date(byAdding: .minute, value: $0 * 5, to: now)
-            }
-        }
-
-        // Include scheduled transitions for every configured circle.
-        for metric in firstEntry.metrics {
-            entryDates += TimeProgressCalculator.transitionDates(
-                for: metric, profile: profile, after: now, through: refreshDate, calendar: calendar
-            )
-        }
-
-        let entries = Set(entryDates).sorted().map { date in
+        let cadence: WidgetTimelineDates.Cadence = firstEntry.valueStyle == .remaining
+            ? .minute : .fiveMinutes
+        let schedule = WidgetTimelineDates(
+            now: now, calendar: calendar, cadence: cadence,
+            metrics: firstEntry.metrics, profile: profile
+        )
+        let entries = schedule.dates.map { date in
             var entry = firstEntry
             entry.date = date
             return entry
         }
-        return Timeline(entries: entries, policy: .after(refreshDate))
+        return Timeline(entries: entries, policy: .after(schedule.refreshDate))
     }
 
     private func makeEntry(
@@ -61,13 +44,14 @@ struct DaysYetCircleTimelineProvider: AppIntentTimelineProvider {
         configuration: DaysYetCircleConfigurationIntent,
         profile: UserProfile = ProfileRepository.load()
     ) -> DaysYetCircleTimelineEntry {
-        DaysYetCircleTimelineEntry(
+        let metrics = configuration.resolvedMetrics(profile: profile)
+        return DaysYetCircleTimelineEntry(
             date: date,
-            profile: profile,
-            metrics: configuration.resolvedMetrics(profile: profile),
+            profile: profile.widgetInputs(for: metrics),
+            metrics: metrics,
             valueStyle: configuration.resolvedValueStyle(profile: profile),
             theme: configuration.resolvedTheme(profile: profile),
-            customColors: configuration.resolvedCustomColors(profile: profile)
+            customColors: configuration.resolvedCustomColors(profile: profile).filter { metrics.contains($0.key) }
         )
     }
 }

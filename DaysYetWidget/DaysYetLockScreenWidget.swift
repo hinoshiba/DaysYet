@@ -41,27 +41,16 @@ struct DaysYetLockScreenTimelineProvider: AppIntentTimelineProvider {
         let calendar = Calendar.autoupdatingCurrent
         let profile = ProfileRepository.load()
         let firstEntry = makeEntry(date: now, configuration: configuration, profile: profile)
-        let refreshDate = calendar.date(byAdding: .hour, value: 2, to: now)
-            ?? now.addingTimeInterval(7_200)
-        var entryDates = [now]
-        entryDates += (1...24).compactMap {
-            calendar.date(byAdding: .minute, value: $0 * 5, to: now)
-        }
-
-        entryDates += TimeProgressCalculator.transitionDates(
-            for: firstEntry.metric,
-            profile: profile,
-            after: now,
-            through: refreshDate,
-            calendar: calendar
+        let schedule = WidgetTimelineDates(
+            now: now, calendar: calendar, cadence: .fiveMinutes,
+            metrics: [firstEntry.metric], profile: profile
         )
-
-        let entries = Set(entryDates).sorted().map { date in
+        let entries = schedule.dates.map { date in
             var entry = firstEntry
             entry.date = date
             return entry
         }
-        return Timeline(entries: entries, policy: .after(refreshDate))
+        return Timeline(entries: entries, policy: .after(schedule.refreshDate))
     }
 
     private func makeEntry(
@@ -69,11 +58,12 @@ struct DaysYetLockScreenTimelineProvider: AppIntentTimelineProvider {
         configuration: DaysYetLockScreenConfigurationIntent,
         profile: UserProfile = ProfileRepository.load()
     ) -> DaysYetLockScreenTimelineEntry {
-        DaysYetLockScreenTimelineEntry(
+        let metric = configuration.metric.resolved(profile: profile)
+        return DaysYetLockScreenTimelineEntry(
             date: date,
             configuration: configuration,
-            profile: profile,
-            metric: configuration.metric.resolved(profile: profile)
+            profile: profile.widgetInputs(for: [metric]),
+            metric: metric
         )
     }
 }
