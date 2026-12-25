@@ -5,6 +5,9 @@ import WidgetKit
 @MainActor
 final class ProfileStore: ObservableObject {
     @Published private(set) var profile: UserProfile
+    @Published private var retryLoad: (() -> UserProfile?)?
+    var needsRecovery: Bool { retryLoad != nil }
+
     private let saveProfile: (UserProfile) -> Void
     private let resetProfile: () -> Void
 
@@ -15,7 +18,7 @@ final class ProfileStore: ObservableObject {
 #endif
 
     init(
-        profile: @autoclosure () -> UserProfile = ProfileRepository.load(),
+        profile: @autoclosure @escaping () -> UserProfile? = ProfileRepository.read(),
         appliesLaunchArguments: Bool = true,
         launchArguments: [String]? = nil,
         resetProfile: @escaping () -> Void = {
@@ -37,6 +40,7 @@ final class ProfileStore: ObservableObject {
             var screenshotProfile = UserProfile.initial
             screenshotProfile.isConfigured = false
             self.profile = screenshotProfile
+            return
         } else if arguments.contains("--screenshot-mode") {
             var screenshotProfile = UserProfile.initial
             let calendar = Calendar(identifier: .gregorian)
@@ -84,22 +88,42 @@ final class ProfileStore: ObservableObject {
             screenshotProfile.widgetLayout = arguments.contains("--screenshot-circles") ? .circles : .rows
             screenshotProfile.isConfigured = true
             self.profile = screenshotProfile
-        } else if arguments.contains("--skip-onboarding") {
-            var previewProfile = profile()
-            previewProfile.isConfigured = true
-            previewProfile.isHealthyLifeConfigured = true
-            self.profile = previewProfile
-        } else {
-            self.profile = profile()
+            return
         }
 #else
         self.saveProfile = saveProfile
         self.resetProfile = resetProfile
-        self.profile = profile()
 #endif
+        guard var loaded = profile() else {
+            self.profile = .initial
+            retryLoad = profile
+            return
+        }
+#if DEBUG
+        if arguments.contains("--skip-onboarding") {
+            loaded.isConfigured = true
+            loaded.isHealthyLifeConfigured = true
+        }
+#endif
+        self.profile = loaded
+    }
+
+    func retryReadingProfile() {
+        guard let restored = retryLoad?() else { return }
+        profile = restored
+        retryLoad = nil
+    }
+
+    func discardUnreadableProfile() {
+        // The value may have become readable while the confirmation was open.
+        retryReadingProfile()
+        guard needsRecovery else { return }
+        retryLoad = nil
+        reset()
     }
 
     func update(_ mutation: (inout UserProfile) -> Void) {
+        guard !needsRecovery else { return }
         var updated = profile
         mutation(&updated)
 #if os(macOS)
@@ -227,6 +251,7 @@ final class ProfileStore: ObservableObject {
     }
 
     func reset() {
+        guard !needsRecovery else { return }
         resetProfile()
         profile = .initial
     }

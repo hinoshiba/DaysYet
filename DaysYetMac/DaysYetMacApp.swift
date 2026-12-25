@@ -94,7 +94,9 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 #endif
-        if !model.setupController.showIfNeeded(), !model.preferences.isVisible {
+        if model.store.needsRecovery {
+            model.controller.showSettings()
+        } else if !model.setupController.showIfNeeded(), !model.preferences.isVisible {
             model.controller.showSettings()
         }
     }

@@ -6,6 +6,27 @@ final class OnboardingFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testUnreadableProfileKeepsEditingClosedAfterRetryAndCancel() {
+        let app = XCUIApplication()
+        // A volatile launch argument shadows the stored value for this process only.
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+                               "-user-profile-v1", "unreadable"]
+        app.launch()
+        let retry = app.buttons["Try Again"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["onboarding.continue"].exists)
+        retry.tap()
+        XCTAssertTrue(app.staticTexts["DaysYet still can’t read your data. It remains unchanged."].waitForExistence(timeout: 4))
+        app.buttons["Delete Saved Data…"].tap()
+        let prompt = app.alerts.firstMatch
+        XCTAssertTrue(prompt.waitForExistence(timeout: 4))
+        XCTAssertTrue(prompt.buttons["Delete"].exists)
+        prompt.buttons["Cancel"].tap()
+        XCTAssertTrue(retry.isHittable)
+        XCTAssertFalse(app.buttons["onboarding.continue"].exists)
+    }
+
+    @MainActor
     func testJapaneseCalendarOpensOnboardingAndBothDateEditors() {
         let app = launchOnboarding(language: "ja", locale: "ja_JP@calendar=japanese")
         app.buttons["onboarding.continue"].tap()

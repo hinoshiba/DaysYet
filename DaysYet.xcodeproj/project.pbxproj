@@ -75,6 +75,8 @@
 		4EDDD820E2F065C84EB6B5B8 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5077CE484DDB9FA8448530A /* RootView.swift */; };
 		504330BF424C64F449A526AE /* MacWidgetColor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE3EA85B50717318CBF8C9EE /* MacWidgetColor.swift */; };
 		512CFBE061B7440C1ED28ED5 /* THIRD_PARTY_NOTICES.md in Resources */ = {isa = PBXBuildFile; fileRef = 37680AC2C679AD7E5923DC15 /* THIRD_PARTY_NOTICES.md */; };
+		51DCD7C870A7482855D6C140 /* ProfileRecoveryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED8110564ED60ACA9BBC3263 /* ProfileRecoveryView.swift */; };
+		52E8B18A87778EF3C560ACD0 /* ProfileRecoveryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED8110564ED60ACA9BBC3263 /* ProfileRecoveryView.swift */; };
 		53F4AF89A5290F3242EC6635 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EE63803F7DD28421990C806 /* main.swift */; };
 		5452BBBBF9E7A355C511D6FB /* ProfileRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D4529A3EAFCABF61CBA729D /* ProfileRepository.swift */; };
 		5661379D160B03A3D8D7C2ED /* ASSET_LICENSES.md in Resources */ = {isa = PBXBuildFile; fileRef = 7533C992E89912E1A026E4C4 /* ASSET_LICENSES.md */; };
@@ -475,6 +477,7 @@
 		E867D01984ABF659B7C9A245 /* WidgetNavigationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetNavigationTests.swift; sourceTree = "<group>"; };
 		E990ACA6F50800ABD6754B72 /* ActivityScheduleEditorContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityScheduleEditorContent.swift; sourceTree = "<group>"; };
 		ED60161D9CC07517DAD83D7C /* CircleWidgetGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CircleWidgetGrid.swift; sourceTree = "<group>"; };
+		ED8110564ED60ACA9BBC3263 /* ProfileRecoveryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileRecoveryView.swift; sourceTree = "<group>"; };
 		F2218EE8FA923E98D18516D4 /* TimeLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimeLibraryView.swift; sourceTree = "<group>"; };
 		F70CE77930AFDEDAAEF41791 /* MacWorkTimeEditorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacWorkTimeEditorTests.swift; sourceTree = "<group>"; };
 		F782777E26E36F13629F0A83 /* DaysYetDock_study.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DaysYetDock_study.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -767,6 +770,7 @@
 			isa = PBXGroup;
 			children = (
 				7B2991E7A8BFF58FEDD422CF /* DaysYetApp.swift */,
+				ED8110564ED60ACA9BBC3263 /* ProfileRecoveryView.swift */,
 				B04E98B81C6EE39699985B09 /* ProfileStore.swift */,
 				A5077CE484DDB9FA8448530A /* RootView.swift */,
 			);
@@ -1411,6 +1415,7 @@
 				89B6453F4EB1B28ACDD22956 /* MacWidgetDocking.swift in Sources */,
 				94479AEE70C99AAF3C2210B8 /* MacWidgetPointerInteraction.swift in Sources */,
 				15A96E0DCAECA58CA0D5ECE7 /* MacWidgetPreferences.swift in Sources */,
+				52E8B18A87778EF3C560ACD0 /* ProfileRecoveryView.swift in Sources */,
 				5452BBBBF9E7A355C511D6FB /* ProfileRepository.swift in Sources */,
 				08AFE0ECDA1D7147C230EBD8 /* ProfileStore.swift in Sources */,
 				02CAE5C82948C00CA9E5F7A2 /* StudySchedule.swift in Sources */,
@@ -1468,6 +1473,7 @@
 				7403B0F82A146A7AFB2A3415 /* DaysYetTheme.swift in Sources */,
 				13B2D4AAC9C730D98D6D82BF /* L10n.swift in Sources */,
 				5E8645B190857C3DCBBA3076 /* OnboardingView.swift in Sources */,
+				51DCD7C870A7482855D6C140 /* ProfileRecoveryView.swift in Sources */,
 				2DCBD464C37F81B7F4FC236D /* ProfileRepository.swift in Sources */,
 				4916B55AAAB4AA35C6D34D37 /* ProfileStore.swift in Sources */,
 				35AC664734EEEB4F383A996F /* ProgressBar.swift in Sources */,

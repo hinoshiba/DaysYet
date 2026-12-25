@@ -64,6 +64,15 @@ struct MacSettingsView: View {
     }
 
     var body: some View {
+        if store.needsRecovery {
+            ProfileRecoveryView(store: store)
+                .frame(minWidth: 680, idealWidth: 760, minHeight: 560, idealHeight: 620)
+        } else {
+            settings
+        }
+    }
+
+    private var settings: some View {
         VStack(spacing: 0) {
             TabView(selection: $selectedTab) {
                 widgetSettings
