@@ -7,6 +7,13 @@ import XCTest
 #endif
 
 final class OnboardingTests: XCTestCase {
+#if DEBUG && targetEnvironment(simulator)
+    @MainActor
+    func testHostedUnitTestsStartWithoutTheRegularApp() {
+        XCTAssertTrue(UnitTestHost.started)
+    }
+#endif
+
     func testCalendarSpecificEditorsUseTheSameGregorianLowerBound() throws {
         let now = Date(timeIntervalSince1970: 1_709_164_800)
         let calendars: [Calendar.Identifier] = [
