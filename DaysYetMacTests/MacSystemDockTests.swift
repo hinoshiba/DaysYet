@@ -434,8 +434,7 @@ final class MacSystemDockTests: XCTestCase {
             // Use the parent's renderer and PNG/message encoding, then use
             // the helper's NSImage decoder rather than inspecting only the
             // SwiftUI opacity property or the pre-encoding bitmap.
-            let rendered = try MacDockTileImageRenderer.image(for: presentation)
-            let png = try XCTUnwrap(NSBitmapImageRep(cgImage: rendered).representation(using: .png, properties: [:]))
+            let png = try MacDockTileImageRenderer.png(for: presentation)
             let message = MacDockTileMessage(image: png, title: snapshot.title,
                 accessibilityLabel: snapshot.accessibilitySummary, groupTitle: "グループを開く",
                 settingsTitle: "設定", returnTitle: "戻す", quitTitle: "終了")
@@ -462,8 +461,7 @@ final class MacSystemDockTests: XCTestCase {
                 now: Date(timeIntervalSince1970: 1_790_000_000))
             let presentation = MacSystemDockPresentation(snapshot: snapshot,
                 accent: MacWidgetStyle.accent(for: kind, theme: .vividNight), opacity: 0.22)
-            let rendered = try MacDockTileImageRenderer.image(for: presentation)
-            let png = try XCTUnwrap(NSBitmapImageRep(cgImage: rendered).representation(using: .png, properties: [:]))
+            let png = try MacDockTileImageRenderer.png(for: presentation)
             let helperImage = try XCTUnwrap(NSImage(data: png))
             let pixels = try XCTUnwrap(helperImage.cgImage(forProposedRect: nil, context: nil, hints: nil))
             let bitmap = NSBitmapImageRep(cgImage: pixels)
@@ -474,6 +472,24 @@ final class MacSystemDockTests: XCTestCase {
             }.max() ?? 1
             XCTAssertLessThanOrEqual(maximumAlpha, 0.22 + 1.0 / 255,
                 "Dragged \(kind.rawValue) must fade its background, ring, and text together.")
+        }
+    }
+
+    @MainActor
+    func testHiddenPNGDoesNotReplaceDraggedOrRestoredDockStatistics() throws {
+        let snapshot = TimeProgressCalculator.snapshot(for: .week, profile: .initial,
+            now: Date(timeIntervalSince1970: 1_790_000_000))
+        var tile = MacSystemDockPresentation(snapshot: snapshot, accent: .blue, opacity: 0)
+        let empty = try MacDockTileImageRenderer.png(for: tile)
+        for opacity in [1.0, 0, 0.22, 0, 1] {
+            tile.opacity = opacity
+            let png = try MacDockTileImageRenderer.png(for: tile)
+            XCTAssertEqual(png == empty, opacity == 0)
+            let bitmap = try XCTUnwrap(NSBitmapImageRep(data: png))
+            XCTAssertEqual(bitmap.pixelsWide, 256)
+            XCTAssertEqual(bitmap.pixelsHigh, 256)
+            XCTAssertEqual(try XCTUnwrap(bitmap.colorAt(x: 128, y: 128)).alphaComponent,
+                opacity, accuracy: 1.0 / 255)
         }
     }
 

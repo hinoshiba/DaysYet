@@ -82,27 +82,52 @@ final class MacDockTileProcessHost {
 
 @MainActor
 enum MacDockTileImageRenderer {
+    private static let scale: CGFloat = 2
+    private static var transparentPNG: Data?
+
+    static func png(for presentation: MacSystemDockPresentation) throws -> Data {
+        // Only the empty bitmap is shared. Each update still carries its own
+        // titles, accessibility label and display revision through the pipe.
+        if presentation.opacity <= 0, let transparentPNG { return transparentPNG }
+        let pixels = try image(for: presentation)
+        guard let data = NSBitmapImageRep(cgImage: pixels).representation(using: .png, properties: [:]) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        if presentation.opacity <= 0 { transparentPNG = data }
+        return data
+    }
+
     static func image(for presentation: MacSystemDockPresentation) throws -> CGImage {
+        // Landing hides the native tiles. Do not lay out the statistics just
+        // to discard them when producing a fully transparent image.
+        if presentation.opacity <= 0 {
+            let side = Int(MacSystemDockTileView.side * scale)
+            return try bitmap(width: side, height: side) { _, _ in }
+        }
         var opaquePresentation = presentation
         opaquePresentation.opacity = 1
         let renderer = ImageRenderer(content: MacSystemDockTileView(presentation: opaquePresentation))
-        renderer.scale = 2
+        renderer.scale = scale
         guard let image = renderer.cgImage else { throw CocoaError(.fileWriteUnknown) }
         guard presentation.opacity < 1 else { return image }
 
-        // Apply opacity to the exported bitmap so hidden tiles stay transparent
-        // through the helper's PNG round trip on every supported macOS version.
-        guard let context = CGContext(data: nil, width: image.width, height: image.height,
+        // Fade the whole bitmap so the helper's PNG round trip preserves
+        // the opacity of the ring, text and background together.
+        return try bitmap(width: image.width, height: image.height) { context, bounds in
+            context.setAlpha(presentation.opacity)
+            context.draw(image, in: bounds)
+        }
+    }
+
+    private static func bitmap(width: Int, height: Int, draw: (CGContext, CGRect) -> Void) throws -> CGImage {
+        guard let context = CGContext(data: nil, width: width, height: height,
             bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
             throw CocoaError(.fileWriteUnknown)
         }
-        let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        let bounds = CGRect(x: 0, y: 0, width: width, height: height)
         context.clear(bounds)
-        if presentation.opacity > 0 {
-            context.setAlpha(presentation.opacity)
-            context.draw(image, in: bounds)
-        }
+        draw(context, bounds)
         guard let result = context.makeImage() else { throw CocoaError(.fileWriteUnknown) }
         return result
     }
@@ -154,10 +179,7 @@ private final class MacDockTileProcess {
     }
 
     func update(_ presentation: MacSystemDockPresentation) throws {
-        let image = try MacDockTileImageRenderer.image(for: presentation)
-        guard let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
+        let data = try MacDockTileImageRenderer.png(for: presentation)
         let message = MacDockTileMessage(image: data,
             title: "\(presentation.snapshot.title) — \(presentation.snapshot.percentageText)",
             accessibilityLabel: presentation.snapshot.accessibilitySummary,
