@@ -126,6 +126,7 @@ final class ProfileStore: ObservableObject {
         guard !needsRecovery else { return }
         var updated = profile
         mutation(&updated)
+        guard updated.hasSupportedDates else { return }
 #if os(macOS)
         updated.dashboardMetrics = updated.macDashboardMetrics
 #else
@@ -145,7 +146,7 @@ final class ProfileStore: ObservableObject {
         }
         // Re-selecting an existing value should not redraw views, rewrite the
         // App Group profile or request another widget timeline.
-        guard updated != profile else { return }
+        guard updated.hasSupportedDates, updated != profile else { return }
         profile = updated
         saveProfile(updated)
     }

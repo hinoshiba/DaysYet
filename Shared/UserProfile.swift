@@ -128,6 +128,10 @@ struct UserProfile: Codable, Equatable, Sendable {
     static let healthyLifeYearRange: ClosedRange<Double> = 50...110
     static let defaultHealthyLifeYears = 75.0
 
+    private enum ProfileError: Error {
+        case unsupportedDate
+    }
+
     var birthDate: Date
     var healthyLifeYears: Double {
         didSet {
@@ -150,6 +154,12 @@ struct UserProfile: Codable, Equatable, Sendable {
     var widgetLayout: WidgetLayout
     var circleWidgetSettings: CircleWidgetSettings
     var isConfigured: Bool
+
+    var hasSupportedDates: Bool {
+        ProfileDateLimits.supports(birthDate)
+            && ProfileDateLimits.supports(customTargetStartDate)
+            && ProfileDateLimits.supports(customTargetDate)
+    }
 
     // Preserve existing editor and migration call sites while storing one schedule.
     var workStartMinute: Int {
@@ -309,9 +319,13 @@ struct UserProfile: Codable, Equatable, Sendable {
             ? (try? container.decode(Bool.self, forKey: .isHealthyLifeConfigured)) ?? false
             : isConfigured
         isHealthyLifeConfigured = configured && validYears != nil
+        // Date decoding can succeed for timestamps outside the range of
+        // calendar calculations and integer countdown components.
+        guard hasSupportedDates else { throw ProfileError.unsupportedDate }
     }
 
     func encode(to encoder: Encoder) throws {
+        guard hasSupportedDates else { throw ProfileError.unsupportedDate }
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(birthDate, forKey: .birthDate)
         try container.encode(healthyLifeYears, forKey: .healthyLifeYears)
@@ -367,6 +381,13 @@ struct ProfileDateLimits {
     let birthDates: ClosedRange<Date>
     let startDates: ClosedRange<Date>
     let latestTarget: Date
+
+    /// Match the broad bounds used for study-day conversion. Keep older
+    /// milestones valid even when they lie outside today's picker range.
+    static func supports(_ date: Date) -> Bool {
+        let seconds = date.timeIntervalSince1970
+        return seconds.isFinite && (-64_000_000_000...253_500_000_000).contains(seconds)
+    }
 
     init(now: Date = .now, calendar: Calendar = .current) {
         var gregorian = Calendar(identifier: .gregorian)
