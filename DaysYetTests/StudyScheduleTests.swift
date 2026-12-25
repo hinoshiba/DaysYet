@@ -293,6 +293,59 @@ final class StudyScheduleTests: XCTestCase {
         }
     }
 
+    func testTravelAcrossASkippedDateKeepsOnlyRealDaysWithinTheStoredPeriod() throws {
+        var local = calendar
+        local.timeZone = try XCTUnwrap(TimeZone(identifier: "Pacific/Apia"))
+        let before = try date(29, month: 12, year: 2011, in: local)
+        let after = try date(31, month: 12, year: 2011, in: local)
+        let next = try date(1, month: 1, year: 2012, in: local)
+        let skipped = try date(30, month: 12, year: 2011)
+        for (first, last, expected) in [(30, 31, [after]), (29, 30, [before]), (29, 31, [before, after]), (30, 30, [])] {
+            var profile = UserProfile.initial
+            let schedule = StudySchedule(
+                startDate: try date(first, month: 12, year: 2011),
+                endDate: try date(last, month: 12, year: 2011),
+                activeWeekdays: Set(1...7), calendar: calendar
+            )
+            profile.studySchedule = schedule
+            XCTAssertEqual(schedule.selectedDates(calendar: local), expected)
+            let interval = TimeProgressCalculator.dateInterval(
+                for: .study, profile: profile, now: before, calendar: local
+            )
+            XCTAssertEqual(interval.start, expected.first ?? after)
+            XCTAssertEqual(interval.end, expected.last == after ? next : after)
+            let changes = TimeProgressCalculator.transitionDates(
+                for: .study, profile: profile, after: before, through: next, calendar: local
+            )
+            XCTAssertEqual(changes, expected.isEmpty ? [] : expected.last == after ? [after, next] : [after])
+            XCTAssertEqual(schedule.localPeriod(in: local).isEmpty, expected.isEmpty)
+            XCTAssertEqual(schedule.startDate(in: local), expected.first ?? after)
+            XCTAssertEqual(schedule.endDate(in: local), expected.last ?? after)
+            XCTAssertEqual(schedule.selectedDates(calendar: calendar).count, last - first + 1)
+            XCTAssertTrue(schedule.selectedDates(calendar: calendar).contains(skipped))
+            let stored = try JSONEncoder().encode(schedule)
+            XCTAssertEqual(try JSONDecoder().decode(StudySchedule.self, from: stored), schedule)
+        }
+    }
+
+    func testMonthGridHonorsWeekStartAndDoesNotBorrowTheNextMonthForAMissingDay() throws {
+        var local = calendar
+        local.timeZone = try XCTUnwrap(TimeZone(identifier: "Pacific/Apia"))
+        let dateInMonth = try date(12, month: 12, year: 2011, in: local)
+        for weekday in 1...7 {
+            local.firstWeekday = weekday
+            let grid = StudyMonthGrid(containing: dateInMonth, calendar: local)
+            XCTAssertEqual(grid.cells.count, grid.rows * 7)
+            XCTAssertEqual(grid.cells.compactMap { $0 }.map { local.component(.day, from: $0) },
+                           Array(1...29) + [31])
+            for (index, cell) in grid.cells.enumerated() {
+                guard let cell else { continue }
+                XCTAssertEqual(local.component(.month, from: cell), 12)
+                XCTAssertEqual(local.component(.weekday, from: cell), (index + weekday - 1) % 7 + 1)
+            }
+        }
+    }
+
     func testSkippedMidnightDoesNotCarryOneAMIntoFollowingStudyDays() throws {
         var local = calendar
         local.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Santiago"))

@@ -115,12 +115,45 @@ struct StudySchedule: Codable, Equatable, Sendable {
         return result
     }
 
+    struct LocalPeriod {
+        let start: Date
+        let end: Date
+        let isEmpty: Bool
+    }
+
+    // Only the normalized civil keys determine the interval. Changing weekday
+    // selections or exceptions cannot move either of its boundaries.
+    func localPeriod(in calendar: Calendar) -> LocalPeriod {
+        let local = Self.gregorianCalendar(calendar)
+        let start = Self.boundary(startDay, step: 1, calendar: local) ?? Self.fallbackDate
+        let end = Self.boundary(endDay, step: -1, calendar: local)
+        // Both pickers need a representable date even if the only planned day
+        // does not exist in this zone. Keep its placeholder out of all counts.
+        guard let end, end >= start else { return LocalPeriod(start: start, end: start, isEmpty: true) }
+        return LocalPeriod(start: start, end: end, isEmpty: false)
+    }
+
     func startDate(in calendar: Calendar) -> Date {
-        Self.date(for: startDay, calendar: Self.gregorianCalendar(calendar)) ?? Self.fallbackDate
+        Self.boundary(startDay, step: 1, calendar: Self.gregorianCalendar(calendar)) ?? Self.fallbackDate
     }
 
     func endDate(in calendar: Calendar) -> Date {
-        Self.date(for: endDay, calendar: Self.gregorianCalendar(calendar)) ?? startDate(in: calendar)
+        let local = Self.gregorianCalendar(calendar)
+        return Self.date(for: endDay, calendar: local) ?? localPeriod(in: local).end
+    }
+
+    // A time zone may skip a whole civil date. Walk the stored Gregorian
+    // calendar toward the plan's interior, leaving the original keys untouched.
+    private static func boundary(_ key: String, step: Int, calendar: Calendar) -> Date? {
+        if let date = date(for: key, calendar: calendar) { return date }
+        let utc = utcCalendar
+        guard var day = date(for: key, calendar: utc) else { return nil }
+        for _ in 0..<maximumDayCount {
+            guard let next = utc.date(byAdding: .day, value: step, to: day) else { return nil }
+            if let found = date(for: dayKey(next, calendar: utc), calendar: calendar) { return found }
+            day = next
+        }
+        return nil
     }
 
     func selectedDates(calendar: Calendar = .autoupdatingCurrent) -> [Date] {
@@ -140,21 +173,22 @@ struct StudySchedule: Codable, Equatable, Sendable {
         // Compute outside the lock. A concurrent miss can only replace the
         // cache entry for a future call, never the result returned to this one.
         let schedule = normalized
-        let end = schedule.endDate(in: local)
-        let result = ResolvedDays(dates: schedule.collectDays(through: end, calendar: local), end: end)
+        let period = schedule.localPeriod(in: local)
+        let dates = period.isEmpty ? [] : schedule.collectDays(in: period, calendar: local)
+        let result = ResolvedDays(dates: dates, end: period.end)
         let entry = CacheEntry(rules: key, calendar: local, days: result)
         cache.withLock { $0 = entry }
         return result
     }
 
-    private func collectDays(through end: Date, calendar: Calendar) -> [Date] {
-        var day = startDate(in: calendar)
+    private func collectDays(in period: LocalPeriod, calendar: Calendar) -> [Date] {
+        var day = period.start
         var selected: [Date] = []
         let hasExceptions = !addedDays.isEmpty || !excludedDays.isEmpty
         if !hasExceptions && activeWeekdays.isEmpty { return [] }
         // Bound iteration even for hostile decoded dates or unusual calendars.
         for _ in 0..<Self.maximumDayCount {
-            guard day <= end else { break }
+            guard day <= period.end else { break }
             // The loop already bounds the civil dates. Only exception lookups
             // need a formatted day key for each day in a repeating schedule.
             let isSelected = hasExceptions
