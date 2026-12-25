@@ -1,0 +1,90 @@
+import Foundation
+
+extension UserProfile {
+    /// Build from defaults so a future profile field stays out of WidgetKit
+    /// until a displayed metric explicitly needs it. Layout, colors, value
+    /// style and metric choices have already been resolved by the provider.
+    func widgetInputs(for metrics: [MetricKind]) -> UserProfile {
+        var inputs = Self.widgetDefaults
+        for metric in metrics {
+            switch metric {
+            case .month, .year:
+                break
+            case .week:
+                inputs.weekStartDay = weekStartDay
+            case .healthyLife:
+                if isHealthyLifeConfigured {
+                    inputs.birthDate = birthDate
+                    inputs.healthyLifeYears = healthyLifeYears
+                    inputs.isHealthyLifeConfigured = true
+                }
+            case .customLife:
+                inputs.customTargetName = customTargetName
+                inputs.customTargetStartDate = customTargetStartDate
+                inputs.customTargetDate = customTargetDate
+            case .activity:
+                inputs.dailyActivity = dailyActivity
+            case .workday:
+                inputs.workActivity = workActivity
+            case .study:
+                inputs.studySchedule = studySchedule
+            }
+        }
+        return inputs
+    }
+
+    private static let widgetDefaults = UserProfile.initial
+}
+
+/// A two-hour schedule shared by rows, circles and Lock Screen widgets.
+/// Choose the first minute boundary in the user's calendar. Subsequent ticks
+/// are elapsed minutes. Schedule and day boundaries still use local civil time.
+struct WidgetTimelineDates {
+    enum Cadence: Int, CaseIterable {
+        case minute = 1
+        case fiveMinutes = 5
+        case fifteenMinutes = 15
+    }
+
+    let dates: [Date]
+    let refreshDate: Date
+
+    init(
+        now: Date,
+        calendar: Calendar,
+        cadence: Cadence,
+        metrics: [MetricKind],
+        profile: UserProfile
+    ) {
+        let horizon = 120
+        let end = now.addingTimeInterval(TimeInterval(horizon * 60))
+        var entries = [now, end]
+        entries.reserveCapacity(horizon / cadence.rawValue + metrics.count + 2)
+        if cadence == .minute {
+            let first = calendar.dateInterval(of: .minute, for: now)?.end ?? now.addingTimeInterval(60)
+            for offset in 0..<horizon {
+                entries.append(first.addingTimeInterval(TimeInterval(offset * 60)))
+            }
+        } else {
+            for offset in stride(from: cadence.rawValue, to: horizon, by: cadence.rawValue) {
+                entries.append(now.addingTimeInterval(TimeInterval(offset * 60)))
+            }
+        }
+        for metric in metrics {
+            entries.append(contentsOf: TimeProgressCalculator.transitionDates(
+                for: metric, profile: profile, after: now, through: end, calendar: calendar
+            ))
+        }
+        // Regular ticks already form a sorted run. Only the end marker and
+        // transition dates may overlap a tick or arrive out of order.
+        entries.sort()
+        var unique = 1
+        for index in 1..<entries.count where entries[index] != entries[unique - 1] {
+            if unique != index { entries[unique] = entries[index] }
+            unique += 1
+        }
+        entries.removeLast(entries.count - unique)
+        dates = entries
+        refreshDate = end
+    }
+}

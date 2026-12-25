@@ -39,47 +39,20 @@ struct DaysYetTimelineProvider: AppIntentTimelineProvider {
         let calendar = Calendar.autoupdatingCurrent
         let profile = ProfileRepository.load()
         let firstEntry = makeEntry(date: now, configuration: configuration, profile: profile)
-        let refreshDate = calendar.date(byAdding: .hour, value: 2, to: now)
-            ?? now.addingTimeInterval(7_200)
-        var entryDates = [now, refreshDate]
-
         let needsMinuteUpdates = firstEntry.valueStyle == .remaining
             || (firstEntry.layout == .rows && firstEntry.displayMode.showsLiveCountdown)
-        if needsMinuteUpdates {
-            // Remaining values expose minutes, so keep them aligned to the
-            // clock without asking WidgetKit to reload the whole timeline.
-            let nextMinute = calendar.dateInterval(of: .minute, for: now)?.end
-                ?? now.addingTimeInterval(60)
-            entryDates += (0..<120).compactMap {
-                calendar.date(byAdding: .minute, value: $0, to: nextMinute)
-            }
-        } else {
-            let interval = firstEntry.layout == .circles ? 5 : 15
-            entryDates += stride(from: interval, to: 120, by: interval).compactMap {
-                calendar.date(byAdding: .minute, value: $0, to: now)
-            }
-        }
-
-        // Include work starts, ends, and daily resets as well as calendar and
-        // milestone boundaries, even when they fall between regular entries.
-        for metric in firstEntry.metrics {
-            entryDates += TimeProgressCalculator.transitionDates(
-                for: metric,
-                profile: profile,
-                after: now,
-                through: refreshDate,
-                calendar: calendar
-            )
-        }
-
-        // Selection, layout, theme and colors are constant for this timeline.
-        // Resolve them once, then change only the clock in each value copy.
-        let entries = Set(entryDates).sorted().map { date in
+        let cadence: WidgetTimelineDates.Cadence = needsMinuteUpdates
+            ? .minute : (firstEntry.layout == .circles ? .fiveMinutes : .fifteenMinutes)
+        let schedule = WidgetTimelineDates(
+            now: now, calendar: calendar, cadence: cadence,
+            metrics: firstEntry.metrics, profile: profile
+        )
+        let entries = schedule.dates.map { date in
             var entry = firstEntry
             entry.date = date
             return entry
         }
-        return Timeline(entries: entries, policy: .after(refreshDate))
+        return Timeline(entries: entries, policy: .after(schedule.refreshDate))
     }
 
     private func makeEntry(
@@ -87,16 +60,17 @@ struct DaysYetTimelineProvider: AppIntentTimelineProvider {
         configuration: DaysYetConfigurationIntent,
         profile: UserProfile = ProfileRepository.load()
     ) -> DaysYetTimelineEntry {
+        let metrics = configuration.resolvedMetrics(profile: profile)
         return DaysYetTimelineEntry(
             date: date,
             configuration: configuration,
-            profile: profile,
+            profile: profile.widgetInputs(for: metrics),
             layout: configuration.resolvedLayout(profile: profile),
-            metrics: configuration.resolvedMetrics(profile: profile),
+            metrics: metrics,
             displayMode: configuration.displayMode.resolved(profileMode: profile.widgetDisplayMode),
             valueStyle: configuration.resolvedValueStyle(profile: profile),
             theme: configuration.resolvedTheme(profile: profile),
-            customColors: configuration.resolvedCustomColors(profile: profile)
+            customColors: configuration.resolvedCustomColors(profile: profile).filter { metrics.contains($0.key) }
         )
     }
 }
