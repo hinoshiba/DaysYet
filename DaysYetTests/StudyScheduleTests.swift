@@ -24,6 +24,73 @@ final class StudyScheduleTests: XCTestCase {
                       activeWeekdays: weekdays, calendar: calendar)
     }
 
+    func testResolvedDaysFollowEditsAndCopiesWithoutAffectingProfileEquality() throws {
+        let original = try schedule()
+        let baseline = original.selectedDates(calendar: calendar)
+        var copy = original
+        XCTAssertEqual(copy, try schedule())
+        copy.name = "Evening plan"
+        XCTAssertNotEqual(copy, original)
+        XCTAssertEqual(copy.selectedDates(calendar: calendar), baseline)
+
+        copy.activeWeekdays = [3]
+        XCTAssertEqual(copy.selectedDates(calendar: calendar), [try date(8), try date(15)])
+        copy.addedDays.insert("2026-09-09")
+        XCTAssertEqual(copy.selectedDates(calendar: calendar), [try date(8), try date(9), try date(15)])
+        copy.excludedDays.insert("2026-09-09")
+        XCTAssertEqual(copy.selectedDates(calendar: calendar), [try date(8), try date(15)])
+        copy.toggleDate(try date(8), calendar: calendar)
+        XCTAssertEqual(copy.selectedDates(calendar: calendar), [try date(15)])
+        XCTAssertEqual(original.selectedDates(calendar: calendar), baseline)
+        XCTAssertEqual(original, try schedule())
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let data = try encoder.encode(copy)
+        let decoded = try JSONDecoder().decode(StudySchedule.self, from: data)
+        XCTAssertEqual(decoded, copy)
+        XCTAssertEqual(decoded.selectedDates(calendar: calendar), [try date(15)])
+        XCTAssertEqual(Set(try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any]).keys),
+                       ["name", "activeWeekdays", "addedDays", "excludedDays", "startDate", "endDate"])
+    }
+
+    func testResolvedDaysRecalculateForTravelAndCountTodayAtEveryTick() throws {
+        var profile = UserProfile.initial
+        profile.studySchedule = try schedule(weekdays: [])
+        profile.studySchedule.addedDays = ["2026-09-07", "2026-09-20"]
+        let midnight = try date(8)
+        var west = calendar
+        west.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        for local in [calendar, west, calendar] {
+            let dates = [try date(7, in: local), try date(20, in: local)]
+            XCTAssertEqual(profile.studySchedule.selectedDates(calendar: local), dates)
+            let current = TimeProgressCalculator.snapshot(for: .study, profile: profile, now: midnight, calendar: local)
+            XCTAssertEqual(current.elapsedFraction, local == west ? 0 : 0.5)
+            XCTAssertEqual(current.targetDate, dates[1])
+            profile.studySchedule.name = "New name"
+            let next = TimeProgressCalculator.snapshot(for: .study, profile: profile, now: try date(21, in: local),
+                                                       calendar: local)
+            XCTAssertEqual(next.title, "New name")
+            XCTAssertEqual(next.elapsedFraction, 1)
+        }
+    }
+
+    func testChangingRangeInvalidatesBothSelectedDaysAndTargetDate() throws {
+        var local = calendar
+        local.timeZone = .autoupdatingCurrent
+        var profile = UserProfile.initial
+        profile.studySchedule = StudySchedule(startDate: try date(7, in: local), endDate: try date(20, in: local),
+                                              activeWeekdays: Set(1...7), calendar: local)
+        XCTAssertEqual(profile.studySchedule.selectedDates(calendar: local).count, 14)
+        profile.studySchedule.startDate = try date(12, in: local)
+        XCTAssertEqual(profile.studySchedule.selectedDates(calendar: local).count, 9)
+        profile.studySchedule.endDate = try date(13, in: local)
+        let snapshot = TimeProgressCalculator.snapshot(for: .study, profile: profile, now: try date(13, in: local),
+                                                       calendar: local)
+        XCTAssertEqual(snapshot.elapsedFraction, 0.5)
+        XCTAssertEqual(snapshot.targetDate, try date(13, in: local))
+    }
+
     func testRepeatingScheduleMatchesCivilDayChecksWithAndWithoutOverrides() throws {
         var local = calendar
         local.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))

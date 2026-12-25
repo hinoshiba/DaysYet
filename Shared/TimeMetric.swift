@@ -637,8 +637,8 @@ enum TimeProgressCalculator {
     }
 
     private static func studySnapshot(profile: UserProfile, now: Date, calendar: Calendar) -> MetricSnapshot {
-        let schedule = profile.studySchedule.normalized
-        let selectedDays = schedule.selectedDates(calendar: calendar)
+        let plan = profile.studySchedule.resolvedDays(calendar: calendar)
+        let selectedDays = plan.dates
         let today = calendar.startOfDay(for: now)
         let elapsedCount = selectedDays.prefix { $0 < today }.count
         let remainingCount = selectedDays.count - elapsedCount
@@ -670,7 +670,7 @@ enum TimeProgressCalculator {
             context: context,
             countdown: presentation,
             elapsedFraction: selectedDays.isEmpty ? 0 : Double(elapsedCount) / Double(selectedDays.count),
-            targetDate: schedule.endDate(in: calendar),
+            targetDate: plan.end,
             hasScheduledTime: !selectedDays.isEmpty,
             circleTitle: MetricKind.study.circleTitle(profile: profile)
         )
