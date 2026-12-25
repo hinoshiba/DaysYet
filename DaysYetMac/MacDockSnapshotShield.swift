@@ -9,11 +9,8 @@ enum MacDockSnapshotShieldPolicy {
 
     static func valid(frame: NSRect, screen: NSRect, edge: MacWidgetEdge,
                       pixelWidth: Int, pixelHeight: Int, scale: CGFloat) -> Bool {
-        guard [frame.minX, frame.minY, frame.width, frame.height, frame.maxX, frame.maxY,
-               screen.minX, screen.minY, screen.width, screen.height, screen.maxX, screen.maxY,
-               scale].allSatisfy(\.isFinite),
-              frame.width > 0, frame.height > 0, screen.width > 0, screen.height > 0,
-              scale > 0, screen.contains(frame), pixelWidth > 0, pixelHeight > 0,
+        guard MacDockSnapshotGeometry.isFinite(frame), MacDockSnapshotGeometry.isFinite(screen),
+              (1...4).contains(scale), screen.contains(frame), pixelWidth > 0, pixelHeight > 0,
               pixelWidth <= maximumPixels / pixelHeight else { return false }
         let area = frame.width * frame.height
         let screenArea = screen.width * screen.height

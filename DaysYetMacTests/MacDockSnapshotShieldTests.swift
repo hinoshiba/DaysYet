@@ -31,6 +31,20 @@ final class MacDockSnapshotShieldTests: XCTestCase {
             pixelWidth: 1800, pixelHeight: 200, scale: .infinity))
     }
 
+    func testReversedFrameOrDisplayCannotAuthorizeAnOverlay() {
+        let bottom = NSRect(x: -1100, y: 100, width: 900, height: 100)
+        let reversed = NSRect(x: -200, y: 100, width: -900, height: 100)
+        let flipped = NSRect(x: -1200, y: 1000, width: 1200, height: -900)
+        XCTAssertFalse(MacDockSnapshotShieldPolicy.valid(frame: reversed, screen: screen, edge: .bottom,
+            pixelWidth: 1800, pixelHeight: 200, scale: 2))
+        XCTAssertFalse(MacDockSnapshotShieldPolicy.valid(frame: bottom, screen: flipped, edge: .bottom,
+            pixelWidth: 1800, pixelHeight: 200, scale: 2))
+        for scale: CGFloat in [0.5, 5] {
+            XCTAssertFalse(MacDockSnapshotShieldPolicy.valid(frame: bottom, screen: screen, edge: .bottom,
+                pixelWidth: Int(bottom.width * scale), pixelHeight: Int(bottom.height * scale), scale: scale))
+        }
+    }
+
     func testCapturedImageHasAnEightSecondDeadlineAndRevealIsBounded() {
         var lifetime = MacDockSnapshotShieldLifetime()
         lifetime.begin(now: 10)
