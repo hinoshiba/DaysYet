@@ -99,3 +99,59 @@ final class MacDockTileDisplayStateTests: XCTestCase {
         return TimeInterval(components.seconds) + TimeInterval(components.attoseconds) / 1e18
     }
 }
+
+final class MacDockTileLineReaderTests: XCTestCase {
+    func testBatchedReceiptsLargerThanTheLineLimitStillConfirmTheLastDisplay() throws {
+        var state = MacDockTileDisplayState()
+        var replies = MacDockTileLineReader(limit: 4096)
+        var unread = Data()
+        for _ in 0..<320 {
+            let line = MacDockTileDisplayState.acknowledgement(state.nextRevision())
+            unread.append(contentsOf: (line + "\n").utf8)
+        }
+        XCTAssertGreaterThan(unread.count, 4096)
+        for revision in 1...320 {
+            let line = try XCTUnwrap(replies.next(from: &unread))
+            XCTAssertTrue(state.receive(String(decoding: line, as: UTF8.self)))
+            XCTAssertEqual(state.displayed, UInt64(revision))
+        }
+        XCTAssertTrue(state.isCurrent)
+        XCTAssertNil(try replies.next(from: &unread))
+    }
+
+    func testJSONAndUTF8SurviveEverySplitAndSubsequentMessages() throws {
+        let message = MacDockTileMessage(image: Data([0, 10, 255]), title: "今日🌱\nToday",
+                                         accessibilityLabel: "進捗", groupTitle: "Open",
+                                         settingsTitle: "Settings", returnTitle: "戻す", quitTitle: "Quit")
+        let json = try JSONEncoder().encode(message)
+        let framed = json + Data([10])
+        for split in 0...framed.count {
+            var reader = MacDockTileLineReader(limit: framed.count + 1)
+            var first = framed.prefix(split)
+            var second = framed.dropFirst(split) + framed
+            var received = [Data]()
+            while let line = try reader.next(from: &first) { received.append(line) }
+            while let line = try reader.next(from: &second) { received.append(line) }
+            XCTAssertEqual(received, [json, json], "Split at byte \(split)")
+        }
+    }
+
+    func testStopsBeforeTheNextCommandAndKeepsThePerLineByteLimit() throws {
+        var reader = MacDockTileLineReader(limit: 14)
+        var commands = Data("returnToEdge\nquit\n".utf8)
+        XCTAssertEqual(try reader.next(from: &commands), Data("returnToEdge".utf8))
+        XCTAssertEqual(commands, Data("quit\n".utf8))
+        for split in 0...13 {
+            var bounded = MacDockTileLineReader(limit: 14)
+            let oversized = Data("1234567890123\n".utf8)
+            var first = oversized.prefix(split)
+            var second = oversized.dropFirst(split)
+            XCTAssertThrowsError(try {
+                _ = try bounded.next(from: &first)
+                _ = try bounded.next(from: &second)
+            }()) { error in
+                XCTAssertEqual((error as? CocoaError)?.code, .fileReadTooLarge)
+            }
+        }
+    }
+}
