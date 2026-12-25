@@ -15,7 +15,7 @@ struct DaysYetLockScreenConfigurationIntent: WidgetConfigurationIntent {
 }
 
 struct DaysYetLockScreenTimelineEntry: TimelineEntry {
-    let date: Date
+    var date: Date
     let configuration: DaysYetLockScreenConfigurationIntent
     let profile: UserProfile
     let metric: MetricKind
@@ -40,7 +40,7 @@ struct DaysYetLockScreenTimelineProvider: AppIntentTimelineProvider {
         let now = Date.now
         let calendar = Calendar.autoupdatingCurrent
         let profile = ProfileRepository.load()
-        let metric = configuration.metric.resolved(profile: profile)
+        let firstEntry = makeEntry(date: now, configuration: configuration, profile: profile)
         let refreshDate = calendar.date(byAdding: .hour, value: 2, to: now)
             ?? now.addingTimeInterval(7_200)
         var entryDates = [now]
@@ -49,16 +49,18 @@ struct DaysYetLockScreenTimelineProvider: AppIntentTimelineProvider {
         }
 
         entryDates += TimeProgressCalculator.transitionDates(
-            for: metric,
+            for: firstEntry.metric,
             profile: profile,
             after: now,
             through: refreshDate,
             calendar: calendar
         )
 
-        let entries = Set(entryDates)
-            .sorted()
-            .map { makeEntry(date: $0, configuration: configuration, profile: profile) }
+        let entries = Set(entryDates).sorted().map { date in
+            var entry = firstEntry
+            entry.date = date
+            return entry
+        }
         return Timeline(entries: entries, policy: .after(refreshDate))
     }
 
@@ -80,36 +82,31 @@ struct DaysYetLockScreenWidgetEntryView: View {
     @Environment(\.widgetFamily) private var family
     let entry: DaysYetLockScreenTimelineEntry
 
-    private var snapshot: MetricSnapshot {
-        TimeProgressCalculator.snapshot(
+    var body: some View {
+        let snapshot = TimeProgressCalculator.snapshot(
             for: entry.metric,
             profile: entry.profile,
             now: entry.date
         )
-    }
-
-    var body: some View {
         Group {
             switch family {
             case .accessoryInline:
-                inlineView
+                inlineView(snapshot)
             case .accessoryCircular:
-                circularView
+                circularView(snapshot)
             case .accessoryRectangular:
-                rectangularView
+                rectangularView(snapshot)
             default:
-                rectangularView
+                rectangularView(snapshot)
             }
         }
+        .widgetMetric(snapshot)
         .containerBackground(for: .widget) {
             Color.clear
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(snapshot.accessibilitySummary)
-        .privacySensitive(entry.metric == .healthyLife || entry.metric == .customLife)
     }
 
-    private var inlineView: some View {
+    private func inlineView(_ snapshot: MetricSnapshot) -> some View {
         ViewThatFits(in: .horizontal) {
             Label {
                 Text("\(snapshot.valueText(style: .remaining, compact: true)) · \(snapshot.title)")
@@ -121,7 +118,7 @@ struct DaysYetLockScreenWidgetEntryView: View {
         .lineLimit(1)
     }
 
-    private var circularView: some View {
+    private func circularView(_ snapshot: MetricSnapshot) -> some View {
         ZStack {
             Circle()
                 .stroke(.primary.opacity(0.2), lineWidth: 4)
@@ -134,7 +131,7 @@ struct DaysYetLockScreenWidgetEntryView: View {
             VStack(spacing: 1) {
                 Image(systemName: snapshot.kind.symbolName)
                     .font(.caption2)
-                Text(roundedPercentageText)
+                Text(roundedPercentageText(for: snapshot))
                     .font(.system(.caption2, design: .rounded, weight: .bold))
                     .minimumScaleFactor(0.7)
                     .monospacedDigit()
@@ -145,7 +142,7 @@ struct DaysYetLockScreenWidgetEntryView: View {
         .widgetAccentable()
     }
 
-    private var rectangularView: some View {
+    private func rectangularView(_ snapshot: MetricSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Label(snapshot.title, systemImage: snapshot.kind.symbolName)
@@ -153,7 +150,7 @@ struct DaysYetLockScreenWidgetEntryView: View {
                     .minimumScaleFactor(0.75)
                 Spacer(minLength: 2)
                 if !snapshot.isOff {
-                    Text(roundedPercentageText)
+                    Text(roundedPercentageText(for: snapshot))
                         .monospacedDigit()
                 }
             }
@@ -173,7 +170,7 @@ struct DaysYetLockScreenWidgetEntryView: View {
         }
     }
 
-    private var roundedPercentageText: String {
+    private func roundedPercentageText(for snapshot: MetricSnapshot) -> String {
         if snapshot.requiresSetup { return "—" }
         return snapshot.isOff ? "Off" : RemainingPercentage.compactText(for: snapshot.remainingFraction)
     }

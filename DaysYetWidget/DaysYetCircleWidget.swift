@@ -3,7 +3,7 @@ import SwiftUI
 import WidgetKit
 
 struct DaysYetCircleTimelineEntry: TimelineEntry {
-    let date: Date
+    var date: Date
     let profile: UserProfile
     let metrics: [MetricKind]
     let valueStyle: MetricValueStyle
@@ -48,8 +48,10 @@ struct DaysYetCircleTimelineProvider: AppIntentTimelineProvider {
             )
         }
 
-        let entries = Set(entryDates).sorted().map {
-            makeEntry(date: $0, configuration: configuration, profile: profile)
+        let entries = Set(entryDates).sorted().map { date in
+            var entry = firstEntry
+            entry.date = date
+            return entry
         }
         return Timeline(entries: entries, policy: .after(refreshDate))
     }
