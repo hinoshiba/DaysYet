@@ -214,13 +214,14 @@ final class ProfileStore: ObservableObject {
         birthDate: Date?,
         healthyLifeYears: Double
     ) {
+        let hasGoal = birthDate != nil && UserProfile.healthyLifeYearRange.contains(healthyLifeYears)
         update {
-            if let birthDate {
+            if let birthDate, hasGoal {
                 $0.birthDate = birthDate
                 $0.healthyLifeYears = healthyLifeYears
             }
-            $0.isHealthyLifeConfigured = birthDate != nil
-            $0.dashboardMetrics = birthDate == nil ? [.week, .month, .year] : [.month, .year, .healthyLife]
+            $0.isHealthyLifeConfigured = hasGoal
+            $0.dashboardMetrics = hasGoal ? [.month, .year, .healthyLife] : [.week, .month, .year]
             $0.isConfigured = true
         }
     }

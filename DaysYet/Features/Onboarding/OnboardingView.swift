@@ -94,7 +94,7 @@ struct OnboardingView: View {
                             Text("\(Int(healthyLifeYears))")
                                 .font(.headline.monospacedDigit())
                         }
-                        Slider(value: $healthyLifeYears, in: 50...110, step: 1)
+                        Slider(value: $healthyLifeYears, in: UserProfile.healthyLifeYearRange, step: 1)
                             .accessibilityLabel(L10n.text("目標年齢", "Target age"))
                             .accessibilityIdentifier("onboarding.healthyLifeYears")
                     }
@@ -131,7 +131,7 @@ struct OnboardingView: View {
         DatePicker(
             L10n.text("生年月日", "Birth date"),
             selection: $birthDate,
-            in: earliestBirthDate ... Date.now,
+            in: ProfileDateLimits().birthDates,
             displayedComponents: .date
         )
         .accessibilityIdentifier("onboarding.birthDate")
@@ -231,10 +231,6 @@ struct OnboardingView: View {
         profile.isHealthyLifeConfigured = !defersHealthyLifeSetup
         profile.dashboardMetrics = defersHealthyLifeSetup ? [.week, .month, .year] : [.month, .year, .healthyLife]
         return profile
-    }
-
-    private var earliestBirthDate: Date {
-        Calendar.current.date(from: DateComponents(year: 1900, month: 1, day: 1)) ?? .distantPast
     }
 }
 

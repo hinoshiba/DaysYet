@@ -6,6 +6,29 @@ final class OnboardingFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testJapaneseCalendarOpensOnboardingAndBothDateEditors() {
+        let app = launchOnboarding(language: "ja", locale: "ja_JP@calendar=japanese")
+        app.buttons["onboarding.continue"].tap()
+        XCTAssertTrue(app.datePickers["onboarding.birthDate"].waitForExistence(timeout: 5))
+        app.buttons["onboarding.skip"].tap()
+        app.buttons["onboarding.continue"].tap()
+        XCTAssertTrue(app.buttons["widget.guide"].waitForExistence(timeout: 5))
+        app.buttons.matching(identifier: "時間").firstMatch.tap()
+
+        let health = app.buttons["times.metric.healthyLife"]
+        reveal(health, in: app)
+        health.tap()
+        XCTAssertTrue(app.datePickers["healthyLife.birthDate"].waitForExistence(timeout: 5))
+        app.buttons["time.editor.cancel"].tap()
+
+        let milestone = app.buttons["times.metric.customLife"]
+        reveal(milestone, in: app)
+        milestone.tap()
+        XCTAssertTrue(app.datePickers["customLife.startDate"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.datePickers["customLife.targetDate"].exists)
+    }
+
+    @MainActor
     func testJapaneseExplanationSkipAndLaterSetup() {
         let app = launchOnboarding(language: "ja", locale: "ja_JP")
         app.buttons["onboarding.continue"].tap()
@@ -126,8 +149,16 @@ final class OnboardingFlowTests: XCTestCase {
     @MainActor
     private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
         for _ in 0..<12 {
-            if element.exists && element.isHittable { return }
-            app.swipeUp()
+            // A fast swipe can leave just a few tappable pixels behind the
+            // navigation bar on SE. Bring the row's center into the list.
+            let above = element.exists && element.frame.midY < app.frame.height * 0.2
+            if element.exists && element.isHittable && !above && element.frame.midY < app.frame.height * 0.8 {
+                return
+            }
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: above ? 0.35 : 0.60))
+                .press(forDuration: 0.1, thenDragTo: app.coordinate(
+                    withNormalizedOffset: CGVector(dx: 0.5, dy: above ? 0.60 : 0.35)
+                ), withVelocity: .slow, thenHoldForDuration: 0.2)
         }
         XCTAssertTrue(element.isHittable)
     }

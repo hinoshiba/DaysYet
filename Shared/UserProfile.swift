@@ -125,8 +125,15 @@ struct CircleWidgetSettings: Codable, Equatable, Sendable {
 }
 
 struct UserProfile: Codable, Equatable, Sendable {
+    static let healthyLifeYearRange: ClosedRange<Double> = 50...110
+    static let defaultHealthyLifeYears = 75.0
+
     var birthDate: Date
-    var healthyLifeYears: Double
+    var healthyLifeYears: Double {
+        didSet {
+            if !Self.healthyLifeYearRange.contains(healthyLifeYears) { healthyLifeYears = oldValue }
+        }
+    }
     var isHealthyLifeConfigured: Bool
     var customTargetName: String
     var customTargetStartDate: Date
@@ -179,7 +186,7 @@ struct UserProfile: Codable, Equatable, Sendable {
 
         return UserProfile(
             birthDate: birthDate,
-            healthyLifeYears: 75,
+            healthyLifeYears: defaultHealthyLifeYears,
             // Keep the built-in default language-neutral. The UI and snapshots
             // supply a localized fallback until the user enters a custom name.
             customTargetName: "",
@@ -239,8 +246,9 @@ struct UserProfile: Codable, Equatable, Sendable {
         isHealthyLifeConfigured: Bool? = nil
     ) {
         self.birthDate = birthDate
-        self.healthyLifeYears = healthyLifeYears
-        self.isHealthyLifeConfigured = isHealthyLifeConfigured ?? isConfigured
+        let validGoal = Self.healthyLifeYearRange.contains(healthyLifeYears)
+        self.healthyLifeYears = validGoal ? healthyLifeYears : Self.defaultHealthyLifeYears
+        self.isHealthyLifeConfigured = validGoal && (isHealthyLifeConfigured ?? isConfigured)
         self.customTargetName = customTargetName
         self.customTargetStartDate = customTargetStartDate
         self.customTargetDate = customTargetDate
@@ -263,7 +271,11 @@ struct UserProfile: Codable, Equatable, Sendable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         birthDate = try container.decode(Date.self, forKey: .birthDate)
-        healthyLifeYears = try container.decode(Double.self, forKey: .healthyLifeYears)
+        // Keep unrelated preferences if this optional goal cannot be displayed.
+        // Never pass an unbounded value to the slider or the integer age label.
+        let years = try? container.decode(Double.self, forKey: .healthyLifeYears)
+        let validYears = years.flatMap { Self.healthyLifeYearRange.contains($0) ? $0 : nil }
+        healthyLifeYears = validYears ?? Self.defaultHealthyLifeYears
         customTargetName = try container.decode(String.self, forKey: .customTargetName)
         customTargetDate = try container.decode(Date.self, forKey: .customTargetDate)
         // Profiles from the daily-only work-hours feature must retain their
@@ -293,8 +305,10 @@ struct UserProfile: Codable, Equatable, Sendable {
             ?? CircleWidgetSettings()
         isConfigured = try container.decode(Bool.self, forKey: .isConfigured)
         // Older onboarding always included the birth date and healthy-age goal.
-        isHealthyLifeConfigured = try container.decodeIfPresent(Bool.self, forKey: .isHealthyLifeConfigured)
-            ?? isConfigured
+        let configured = container.contains(.isHealthyLifeConfigured)
+            ? (try? container.decode(Bool.self, forKey: .isHealthyLifeConfigured)) ?? false
+            : isConfigured
+        isHealthyLifeConfigured = configured && validYears != nil
     }
 
     func encode(to encoder: Encoder) throws {
@@ -344,5 +358,30 @@ struct UserProfile: Codable, Equatable, Sendable {
 
     static func clampedWorkMinute(_ minute: Int) -> Int {
         min(max(minute, 0), 24 * 60 - 1)
+    }
+}
+
+// The controls use the person's calendar for display and adding years. Their
+// lower limit is a specific Gregorian day in the same local time zone.
+struct ProfileDateLimits {
+    let birthDates: ClosedRange<Date>
+    let startDates: ClosedRange<Date>
+    let latestTarget: Date
+
+    init(now: Date = .now, calendar: Calendar = .current) {
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = calendar.timeZone
+        let first = gregorian.date(from: DateComponents(year: 1900, month: 1, day: 1)) ?? .distantPast
+        let earliest = min(first, now)
+        birthDates = earliest...now
+        let horizon = calendar.date(byAdding: .year, value: 100, to: now) ?? .distantFuture
+        latestTarget = max(horizon, now.addingTimeInterval(60))
+        startDates = earliest...latestTarget.addingTimeInterval(-60)
+    }
+
+    func targetDates(after start: Date) -> ClosedRange<Date> {
+        // A previously selected start can outlive a clock or calendar change.
+        let minimum = start.addingTimeInterval(60)
+        return minimum...max(latestTarget, minimum)
     }
 }

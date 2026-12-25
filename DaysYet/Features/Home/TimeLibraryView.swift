@@ -220,7 +220,7 @@ struct MetricSettingsFormContent: View {
             DatePicker(
                 L10n.text("生年月日", "Birth date"),
                 selection: binding(\.birthDate),
-                in: earliestBirthDate ... Date.now,
+                in: ProfileDateLimits().birthDates,
                 displayedComponents: .date
             )
             .accessibilityIdentifier("healthyLife.birthDate")
@@ -232,7 +232,7 @@ struct MetricSettingsFormContent: View {
                     Text("\(Int(store.profile.healthyLifeYears))")
                         .monospacedDigit()
                 }
-                Slider(value: binding(\.healthyLifeYears), in: 50...110, step: 1)
+                Slider(value: binding(\.healthyLifeYears), in: UserProfile.healthyLifeYearRange, step: 1)
                     .accessibilityIdentifier("healthyLife.years")
             }
         } header: {
@@ -246,7 +246,8 @@ struct MetricSettingsFormContent: View {
     }
 
     private var milestoneSection: some View {
-        Section {
+        let limits = ProfileDateLimits()
+        return Section {
             Text(L10n.text(
                 "試験・旅行・締め切りなど、指定した日までの残り時間を表示します。",
                 "See the time remaining until an exam, trip, deadline, or another date you choose."
@@ -259,14 +260,14 @@ struct MetricSettingsFormContent: View {
             DatePicker(
                 L10n.text("起算日", "Start date"),
                 selection: milestoneStartDateBinding,
-                in: earliestMilestoneDate ... latestStartDate,
+                in: limits.startDates,
                 displayedComponents: .date
             )
             .accessibilityIdentifier("customLife.startDate")
             DatePicker(
                 L10n.text("目標日時", "Target date and time"),
                 selection: binding(\.customTargetDate),
-                in: minimumTargetDate ... latestTargetDate,
+                in: limits.targetDates(after: store.profile.customTargetStartDate),
                 displayedComponents: [.date, .hourAndMinute]
             )
             .accessibilityIdentifier("customLife.targetDate")
@@ -374,20 +375,6 @@ struct MetricSettingsFormContent: View {
         )
     }
 
-    private var earliestBirthDate: Date {
-        Calendar.current.date(from: DateComponents(year: 1900, month: 1, day: 1)) ?? .distantPast
-    }
-
-    private var earliestMilestoneDate: Date { earliestBirthDate }
-
-    private var latestStartDate: Date {
-        latestTargetDate.addingTimeInterval(-60)
-    }
-
-    private var minimumTargetDate: Date {
-        store.profile.customTargetStartDate.addingTimeInterval(60)
-    }
-
     private var milestoneStartDateBinding: Binding<Date> {
         Binding(
             get: { store.profile.customTargetStartDate },
@@ -399,14 +386,10 @@ struct MetricSettingsFormContent: View {
                     if profile.customTargetDate < minimumTarget {
                         let suggestedTarget = Calendar.current.date(byAdding: .year, value: 1, to: startDate)
                             ?? minimumTarget
-                        profile.customTargetDate = min(suggestedTarget, latestTargetDate)
+                        profile.customTargetDate = min(suggestedTarget, ProfileDateLimits().latestTarget)
                     }
                 }
             }
         )
-    }
-
-    private var latestTargetDate: Date {
-        Calendar.current.date(byAdding: .year, value: 100, to: .now) ?? .distantFuture
     }
 }

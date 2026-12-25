@@ -605,7 +605,7 @@ struct MacSettingsView: View {
                     in: ...Date.now,
                     displayedComponents: .date
                 )
-                Stepper(value: personalBinding(\.healthyLifeYears), in: 50...110, step: 1) {
+                Stepper(value: personalBinding(\.healthyLifeYears), in: UserProfile.healthyLifeYearRange, step: 1) {
                     LabeledContent(
                         L10n.text("健康でいたい年齢", "Healthy-age goal"),
                         value: L10n.text("\(Int(store.profile.healthyLifeYears))歳", "Age \(Int(store.profile.healthyLifeYears))")
