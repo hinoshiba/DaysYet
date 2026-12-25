@@ -106,6 +106,7 @@ final class MacWidgetController: ObservableObject {
     }
     private var settingsWindow: NSWindow?
     private var subscriptions = Set<AnyCancellable>()
+    private var editSynchronizationPending = false
     private var closeTask: Task<Void, Never>?
     private var intentTask: Task<Void, Never>?
     private var selectionTask: Task<Void, Never>?
@@ -203,13 +204,29 @@ final class MacWidgetController: ObservableObject {
         // Observe configuration independently of the panel's lifetime. Delivery
         // on the main queue reads the committed values after @Published willSet.
         preferences.objectWillChange
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.synchronize(animated: true) }
+            .sink { [weak self] _ in self?.scheduleEditSynchronization() }
             .store(in: &subscriptions)
         store.$profile.dropFirst()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.synchronize(animated: true) }
+            .sink { [weak self] _ in self?.scheduleEditSynchronization() }
             .store(in: &subscriptions)
+    }
+
+    /// Profile and preference publishers fire before the new values are
+    /// committed. Apply the final settings once per burst on the main queue.
+    private func scheduleEditSynchronization() {
+        guard !editSynchronizationPending else { return }
+        editSynchronizationPending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.editSynchronizationPending else { return }
+            self.synchronizeAfterEdit(animated: true)
+        }
+    }
+
+    /// Direct controls apply their edits immediately. Consume their queued
+    /// notification without changing screen, hover or drag synchronization.
+    private func synchronizeAfterEdit(animated: Bool = false) {
+        editSynchronizationPending = false
+        synchronize(animated: animated)
     }
 
     func start() {
@@ -246,12 +263,12 @@ final class MacWidgetController: ObservableObject {
 
     func showWidget() {
         preferences.isVisible = true
-        synchronize()
+        synchronizeAfterEdit()
     }
 
     func hideWidget() {
         preferences.isVisible = false
-        synchronize()
+        synchronizeAfterEdit()
     }
 
     func showDockGroup(fromDock: Bool = true) {
@@ -448,7 +465,7 @@ final class MacWidgetController: ObservableObject {
     func recenter() {
         if preferences.edge == .bottom { preferences.horizontalPosition = 0.5 }
         else { preferences.verticalPosition = 0.5 }
-        synchronize()
+        synchronizeAfterEdit()
     }
 
     func resetPreferences() {
@@ -466,7 +483,7 @@ final class MacWidgetController: ObservableObject {
         isExpanded = false
         preferences.reset()
         setupController?.resetCompletion()
-        synchronize()
+        synchronizeAfterEdit()
     }
 
     func showSettings() {
@@ -578,9 +595,9 @@ final class MacWidgetController: ObservableObject {
             if !preferences.keepDetailsOpen { releasePanelFocus() }
             if preferences.keepDetailsOpen {
                 if selectedMetric == nil { setSelection(activeMetrics.first) }
-                isExpanded = true
+                if !isExpanded { isExpanded = true }
             } else if !isHovered {
-                isExpanded = false
+                if isExpanded { isExpanded = false }
                 setSelection(selectedMetric)
             }
             // Settle against the committed selection before resizing the
@@ -597,9 +614,9 @@ final class MacWidgetController: ObservableObject {
             intentTask = nil
             animationPointerTimer?.invalidate()
             isHovered = false
-            hoveredMetric = nil
+            if hoveredMetric != nil { hoveredMetric = nil }
             suppressTopHoverUntilExit = false
-            isExpanded = false
+            if isExpanded { isExpanded = false }
             updateMagnification(animated: false)
             panel?.allowsKeyboardFocus = false
             panel?.orderOut(nil)
@@ -640,7 +657,7 @@ final class MacWidgetController: ObservableObject {
     }
 
     private func positionPanel(animated: Bool, preservingDrag: Bool = false) {
-        guard !pointerInteraction.isPressed, !isSettling || preservingDrag, let screen = selectedScreen, let panel else { return }
+        guard !pointerInteraction.isPressed, !isSettling || preservingDrag, let panel, let screen = selectedScreen else { return }
         let info = MacTopNotchInfo.resolve(screenFrame: screen.frame, topInset: screen.safeAreaInsets.top,
                                            leftArea: screen.auxiliaryTopLeftArea ?? .zero,
                                            rightArea: screen.auxiliaryTopRightArea ?? .zero)
