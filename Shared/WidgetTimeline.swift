@@ -88,3 +88,47 @@ struct WidgetTimelineDates {
         refreshDate = end
     }
 }
+
+/// The identifiers are shared with the WidgetKit configurations. Each
+/// widget can override its metrics, so a change to any schedule or date
+/// may affect every kind, regardless of the app's current selection.
+enum WidgetTimelineKind: String, CaseIterable {
+    case progress = "com.hinoshiba.daysyet.widget.progress"
+    case circles = "com.hinoshiba.daysyet.widget.circles"
+    case lockScreen = "com.hinoshiba.daysyet.widget.lock-screen"
+
+    static func affected(from old: UserProfile, to new: UserProfile) -> Set<Self> {
+        var kinds = Set<Self>()
+        // Account only for settings with known, narrower consumers. Leave
+        // everything else (including future fields) on the full reload path.
+        var remaining = new
+        if old.dashboardMetrics != new.dashboardMetrics {
+            kinds.insert(.progress)
+            if old.normalizedDashboardMetrics.first != new.normalizedDashboardMetrics.first {
+                kinds.insert(.lockScreen)
+            }
+            remaining.dashboardMetrics = old.dashboardMetrics
+        }
+        if old.dashboardValueStyle != new.dashboardValueStyle
+            || old.widgetDisplayMode != new.widgetDisplayMode || old.widgetLayout != new.widgetLayout {
+            kinds.insert(.progress)
+            remaining.dashboardValueStyle = old.dashboardValueStyle
+            remaining.widgetDisplayMode = old.widgetDisplayMode
+            remaining.widgetLayout = old.widgetLayout
+        }
+        if old.circleWidgetSettings != new.circleWidgetSettings {
+            kinds.insert(.circles)
+            // A progress widget that follows the app may display circles.
+            if old.widgetLayout == .circles || new.widgetLayout == .circles {
+                kinds.insert(.progress)
+            }
+            remaining.circleWidgetSettings = old.circleWidgetSettings
+        }
+        if old.widgetTheme != new.widgetTheme || old.widgetCustomColors != new.widgetCustomColors {
+            kinds.formUnion([.progress, .circles])
+            remaining.widgetTheme = old.widgetTheme
+            remaining.widgetCustomColors = old.widgetCustomColors
+        }
+        return remaining == old ? kinds : Set(allCases)
+    }
+}

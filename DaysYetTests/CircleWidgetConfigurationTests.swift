@@ -6,6 +6,61 @@ import XCTest
 #endif
 
 final class CircleWidgetConfigurationTests: XCTestCase {
+    func testOnlyWidgetKindsThatUseAPresentationEditNeedANewTimeline() throws {
+        typealias Kind = WidgetTimelineKind
+        var profile = UserProfile.initial
+        profile.dashboardMetrics = [.week, .month, .year]
+        profile.widgetLayout = .rows
+        profile.circleWidgetSettings.metrics = [.week, .month]
+        func check(
+            _ expected: Set<Kind>, line: UInt = #line,
+            _ change: (inout UserProfile) -> Void
+        ) {
+            var edited = profile
+            change(&edited)
+            XCTAssertEqual(Kind.affected(from: profile, to: edited), expected, line: line)
+            XCTAssertEqual(Kind.affected(from: edited, to: profile), expected, line: line)
+        }
+
+        check([]) { _ in }
+        check([.progress]) { $0.dashboardValueStyle = .percentage }
+        check([.progress]) { $0.widgetDisplayMode = .countdown }
+        check([.progress]) { $0.widgetLayout = .circles }
+        check([.progress]) { $0.dashboardMetrics.swapAt(1, 2) }
+        check([.progress, .lockScreen]) { $0.dashboardMetrics.swapAt(0, 1) }
+        check([.circles]) { $0.circleWidgetSettings.metrics.reverse() }
+        check([.progress, .circles]) { $0.widgetTheme = .calmSea }
+        let color = try XCTUnwrap(WidgetColor(hex: "#1A70C2"))
+        check([.progress, .circles]) { $0.widgetCustomColors = [.week: color] }
+        check([.circles]) { $0.circleWidgetSettings.customColors = [.week: color] }
+        check([.progress, .circles]) {
+            $0.widgetLayout = .circles
+            $0.circleWidgetSettings.metrics.reverse()
+        }
+
+        profile.widgetLayout = .circles
+        check([.progress, .circles]) { $0.circleWidgetSettings.metrics.reverse() }
+        // A progress widget with explicit metrics still displays rows.
+        check([.progress]) { $0.dashboardValueStyle = .percentage }
+    }
+
+    func testSharedWidgetInputsAlwaysReloadAllKindsEvenTogetherWithStyleChanges() {
+        let old = UserProfile.initial
+        let edits: [(inout UserProfile) -> Void] = [
+            { $0.dailyActivity.name = "Fixture" }, { $0.workActivity.name = "Fixture" },
+            { $0.studySchedule.name = "Fixture" }, { $0.weekStartDay = .monday },
+            { $0.customTargetName = "Fixture" }, { $0.customTargetDate.addTimeInterval(60) },
+            { $0.birthDate.addTimeInterval(86_400) }, { $0.isHealthyLifeConfigured.toggle() },
+            { $0.isConfigured.toggle() }
+        ]
+        for edit in edits {
+            var next = old
+            next.widgetDisplayMode = .countdown
+            edit(&next)
+            XCTAssertEqual(WidgetTimelineKind.affected(from: old, to: next), Set(WidgetTimelineKind.allCases))
+        }
+    }
+
     func testDefaultsFollowTheDedicatedAppSettings() {
         let configuration = DaysYetCircleConfigurationIntent()
         XCTAssertEqual(configuration.resolvedMetrics(profile: .initial), [.week, .month, .year, .activity])
