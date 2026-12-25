@@ -728,6 +728,68 @@ final class MacWidgetSelectionTests: XCTestCase {
     }
 
     @MainActor
+    func testProfileAndPlacementEditsApplyTheirCommittedValuesOnce() async throws {
+        try await withController { controller in
+            var updates = 0
+            let observation = controller.$displays.dropFirst().sink { _ in updates += 1 }
+            defer { observation.cancel() }
+
+            controller.preferences.edge = .top
+            controller.preferences.scale = 1.25
+            controller.preferences.keepDetailsOpen = true
+            controller.store.setDashboardMetric(.month, at: 0)
+            XCTAssertEqual(updates, 0)
+            await drainEditNotifications()
+            XCTAssertEqual(updates, 1)
+            XCTAssertEqual(controller.activeMetrics.first, .month)
+            XCTAssertEqual(controller.selectedMetric, .month)
+            XCTAssertTrue(controller.isExpanded)
+
+            controller.preferences.keepDetailsOpen = false
+            await drainEditNotifications()
+            XCTAssertEqual(updates, 2)
+            XCTAssertFalse(controller.isExpanded)
+        }
+    }
+
+    @MainActor
+    func testImmediateControlsConsumeTheirEditsWithoutDroppingNewerChanges() async throws {
+        try await withController { controller in
+            var updates = 0
+            let observation = controller.$displays.dropFirst().sink { _ in updates += 1 }
+            defer { observation.cancel() }
+
+            controller.resetPreferences()
+            XCTAssertEqual(updates, 1)
+            await drainEditNotifications()
+            XCTAssertEqual(updates, 1)
+            XCTAssertEqual(controller.preferences.edge, .right)
+
+            controller.hideWidget()
+            XCTAssertEqual(updates, 2)
+            XCTAssertFalse(controller.showsEdgeWidget)
+            controller.showWidget()
+            XCTAssertEqual(updates, 3)
+            XCTAssertTrue(controller.showsEdgeWidget)
+            controller.recenter()
+            XCTAssertEqual(updates, 4)
+            controller.preferences.edge = .left
+            controller.preferences.keepDetailsOpen = true
+            await drainEditNotifications()
+            XCTAssertEqual(updates, 5)
+            XCTAssertTrue(controller.isExpanded)
+            XCTAssertEqual(controller.selectedMetric, controller.activeMetrics.first)
+        }
+    }
+
+    @MainActor
+    private func drainEditNotifications() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+    }
+
+    @MainActor
     private func withController(profile: UserProfile = .initial,
                                 edge: MacWidgetEdge = .left,
                                 _ body: @MainActor (MacWidgetController) async throws -> Void) async throws {
