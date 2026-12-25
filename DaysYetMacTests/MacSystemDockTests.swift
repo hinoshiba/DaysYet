@@ -23,6 +23,82 @@ final class MacSystemDockTests: XCTestCase {
     }
 
     @MainActor
+    func testStandardRailsReconcileWithoutStartingARecurringDockObserver() throws {
+        try withPreferences { _, defaults in
+            let preferences = MacWidgetPreferences(defaults: defaults, supportsSystemDock: false)
+            var position = MacWidgetEdge.bottom
+            let controller = MacSystemDockController(
+                store: ProfileStore(profile: .initial, saveProfile: { _ in }), preferences: preferences,
+                openSettings: {}, readDockEdge: { position }, present: { XCTAssertTrue($0.isEmpty) })
+            for _ in 0..<3 {
+                controller.start()
+                XCTAssertFalse(controller.observesDockLocation)
+                XCTAssertEqual(preferences.lastSystemDockEdge, position)
+                position = position == .bottom ? .left : .bottom
+                controller.refresh()
+                XCTAssertEqual(preferences.lastSystemDockEdge, position)
+                XCTAssertFalse(preferences.isInSystemDock)
+                controller.stop()
+            }
+        }
+    }
+
+    @MainActor
+    func testOnlyAnActiveTileANewInsertionOrAPendingNoticeNeedsPermission() throws {
+        try withPreferences { _, defaults in
+            var reads = 0
+            var granted = false
+            var position = MacWidgetEdge.left
+            let preferences = MacWidgetPreferences(defaults: defaults, supportsSystemDock: true,
+                readDockPermission: { reads += 1; return granted })
+            let controller = MacSystemDockController(
+                store: ProfileStore(profile: .initial, saveProfile: { _ in }), preferences: preferences,
+                openSettings: {}, readDockEdge: { position }, present: { _ in })
+            controller.start()
+            defer { controller.stop() }
+            XCTAssertTrue(controller.observesDockLocation)
+            for _ in 0..<100 { controller.synchronizeLocation() }
+            XCTAssertEqual(reads, 0)
+
+            position = .right
+            controller.synchronizeLocation()
+            XCTAssertGreaterThan(reads, 0)
+            XCTAssertTrue(preferences.dockPermissionRequired)
+            XCTAssertFalse(preferences.isInSystemDock)
+            granted = true
+            controller.synchronizeLocation()
+            XCTAssertFalse(preferences.dockPermissionRequired)
+            position = .left
+            controller.refresh()
+            XCTAssertTrue(preferences.isInSystemDock)
+            granted = false
+            controller.synchronizeLocation()
+            XCTAssertFalse(preferences.isInSystemDock)
+            controller.stop()
+            XCTAssertFalse(controller.observesDockLocation)
+        }
+    }
+
+    @MainActor
+    func testStoppingFromTheFirstPresentationDoesNotInstallALateObserver() throws {
+        try withPreferences { preferences, _ in
+            preferences.isInSystemDock = true
+            var onPresent: (() -> Void)?
+            let controller = MacSystemDockController(
+                store: ProfileStore(profile: .initial, saveProfile: { _ in }), preferences: preferences,
+                openSettings: {}, present: { if !$0.isEmpty { onPresent?() } })
+            onPresent = { [weak controller] in controller?.stop() }
+            controller.start()
+            XCTAssertFalse(controller.observesDockLocation)
+            onPresent = nil
+            controller.start()
+            XCTAssertTrue(controller.observesDockLocation)
+            controller.stop()
+            XCTAssertFalse(controller.observesDockLocation)
+        }
+    }
+
+    @MainActor
     func testEveryConfiguredCircleGetsATileAndLiveEditsUpdateTheTileList() async throws {
         try await withPreferences { preferences, _ in
             let store = ProfileStore(profile: .initial, saveProfile: { _ in })
