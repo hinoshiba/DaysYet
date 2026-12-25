@@ -176,7 +176,7 @@ struct StudySchedule: Codable, Equatable, Sendable {
     }
 
     mutating func toggleDate(_ date: Date, calendar: Calendar = .autoupdatingCurrent) {
-        guard Self.isSupported(date) else { return }
+        guard ProfileDateLimits.supports(date) else { return }
         self = normalized
         let calendar = Self.gregorianCalendar(calendar)
         let key = Self.dayKey(date, calendar: calendar)
@@ -190,7 +190,7 @@ struct StudySchedule: Codable, Equatable, Sendable {
     }
 
     static func dayKey(_ date: Date, calendar: Calendar = .autoupdatingCurrent) -> String {
-        guard isSupported(date) else { return "2001-01-01" }
+        guard ProfileDateLimits.supports(date) else { return "2001-01-01" }
         let parts = gregorianCalendar(calendar).dateComponents([.era, .year, .month, .day], from: date)
         guard parts.era == 1, let year = parts.year, (1...9999).contains(year),
               let month = parts.month, let day = parts.day else { return "2001-01-01" }
@@ -198,7 +198,7 @@ struct StudySchedule: Codable, Equatable, Sendable {
     }
 
     private func contains(_ date: Date, calendar: Calendar) -> Bool {
-        guard Self.isSupported(date) else { return false }
+        guard ProfileDateLimits.supports(date) else { return false }
         let key = Self.dayKey(date, calendar: calendar)
         guard key >= startDay, key <= endDay, !excludedDays.contains(key) else { return false }
         return addedDays.contains(key) || activeWeekdays.contains(calendar.component(.weekday, from: date))
@@ -218,11 +218,6 @@ struct StudySchedule: Codable, Equatable, Sendable {
     }
 
     private static let fallbackDate = Date(timeIntervalSinceReferenceDate: 0)
-
-    private static func isSupported(_ date: Date) -> Bool {
-        let seconds = date.timeIntervalSince1970
-        return seconds.isFinite && (-64_000_000_000...253_500_000_000).contains(seconds)
-    }
 
     private static func date(for key: String, calendar: Calendar) -> Date? {
         let bytes = Array(key.utf8)

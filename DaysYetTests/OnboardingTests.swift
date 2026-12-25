@@ -139,6 +139,79 @@ final class OnboardingTests: XCTestCase {
 #endif
 
     @MainActor
+    func testUnusableStoredDatesRequireRecoveryAndCanBeRetriedWithoutLosingData() throws {
+        let suite = "DaysYetTests.dates.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let key = "user-profile-v1"
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .millisecondsSince1970
+        var profile = UserProfile.initial
+        profile.customTargetName = "Saved milestone"
+        profile.isConfigured = true
+        let valid = try encoder.encode(profile)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: valid) as? [String: Any])
+        for field in ["birthDate", "customTargetStartDate", "customTargetDate"] {
+            for value in [-1e35, 1e35] {
+                var changed = object
+                changed[field] = value
+                let bytes = try JSONSerialization.data(withJSONObject: changed)
+                defaults.set(bytes, forKey: key)
+                let store = ProfileStore(
+                    profile: ProfileRepository.read(from: defaults), appliesLaunchArguments: false,
+                    resetProfile: { XCTFail("Unexpected reset") },
+                    saveProfile: { _ in XCTFail("Unexpected save") }
+                )
+                XCTAssertTrue(store.needsRecovery, field)
+                XCTAssertEqual(defaults.data(forKey: key), bytes)
+                defaults.set(valid, forKey: key)
+                store.retryReadingProfile()
+                XCTAssertFalse(store.needsRecovery)
+                XCTAssertEqual(store.profile, try XCTUnwrap(ProfileRepository.read(from: defaults)))
+                XCTAssertEqual(store.profile.customTargetName, "Saved milestone")
+            }
+        }
+    }
+
+    func testLegacyMilestoneCanUseBirthDateOutsideCurrentEditorLimits() throws {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .millisecondsSince1970
+        var profile = UserProfile.initial
+        profile.birthDate = Date(timeIntervalSince1970: -3_155_673_600)
+        profile.customTargetDate = Date(timeIntervalSince1970: 10_000_000_000)
+        var data = try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(profile)) as? [String: Any])
+        data.removeValue(forKey: "customTargetStartDate")
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .millisecondsSince1970
+        let restored = try decoder.decode(UserProfile.self, from: JSONSerialization.data(withJSONObject: data))
+        XCTAssertEqual(restored.birthDate, profile.birthDate)
+        XCTAssertEqual(restored.customTargetStartDate, profile.birthDate)
+        XCTAssertEqual(restored.customTargetDate, profile.customTargetDate)
+    }
+
+    @MainActor
+    func testInvalidDateEditsCannotPublishOrSaveAnUnreadableProfile() throws {
+        let profile = UserProfile.initial
+        let store = ProfileStore(
+            profile: profile, appliesLaunchArguments: false,
+            saveProfile: { _ in XCTFail("Unexpected save") }
+        )
+        var notifications = 0
+        let observer = store.$profile.dropFirst().sink { _ in notifications += 1 }
+        defer { observer.cancel() }
+        for seconds in [Double.nan, .infinity, -.infinity, 1e30, -1e30] {
+            for field in [\UserProfile.birthDate, \.customTargetStartDate, \.customTargetDate] {
+                var changed = profile
+                changed[keyPath: field] = Date(timeIntervalSince1970: seconds)
+                XCTAssertThrowsError(try JSONEncoder().encode(changed))
+                store.update { $0 = changed }
+            }
+        }
+        XCTAssertEqual(store.profile, profile)
+        XCTAssertEqual(notifications, 0)
+    }
+
+    @MainActor
     func testMissingAndUnreadableProfilesHaveDifferentLaunchPaths() throws {
         let suite = "DaysYetTests.recovery.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
