@@ -61,11 +61,14 @@ final class StudyDaysEditorTests: XCTestCase {
         app.launchArguments = ["--screenshot-mode", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         app.buttons.matching(identifier: "Times").firstMatch.tap()
-        XCTAssertTrue(app.buttons["times.metric.customLife"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["times.metric.week"].exists)
+        XCTAssertTrue(app.buttons["times.metric.week"].waitForExistence(timeout: 10))
         for metric in ["month", "year"] {
-            XCTAssertFalse(app.buttons["times.metric.\(metric)"].exists)
+            let identifier = "times.metric.\(metric)"
+            // A row that hasn't scrolled into view cannot prove it is read-only.
+            reveal(app.descendants(matching: .any)[identifier].firstMatch, in: app)
+            XCTAssertFalse(app.buttons[identifier].exists)
         }
+        reveal(app.buttons["times.metric.customLife"], in: app)
     }
 
     @MainActor
