@@ -245,6 +245,7 @@ final class MacSystemDockController {
 }
 
 struct MacSystemDockTileView: View {
+    static let side: CGFloat = 128
     let presentation: MacSystemDockPresentation
 
     var body: some View {
@@ -275,7 +276,7 @@ struct MacSystemDockTileView: View {
             .frame(width: 80)
             .foregroundStyle(.white.opacity(0.95))
         }
-        .frame(width: 128, height: 128)
+        .frame(width: Self.side, height: Self.side)
         .opacity(presentation.opacity)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(snapshot.accessibilitySummary)
