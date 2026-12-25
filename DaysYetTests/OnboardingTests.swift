@@ -120,7 +120,7 @@ final class OnboardingTests: XCTestCase {
             let store = ProfileStore(
                 profile: load(),
                 launchArguments: arguments,
-                resetProfile: { resets += 1 },
+                resetProfile: { _ in resets += 1; return true },
                 saveProfile: { _ in saves += 1 }
             )
             XCTAssertNotEqual(store.profile.customTargetName, "Saved")
@@ -159,7 +159,7 @@ final class OnboardingTests: XCTestCase {
                 defaults.set(bytes, forKey: key)
                 let store = ProfileStore(
                     profile: ProfileRepository.read(from: defaults), appliesLaunchArguments: false,
-                    resetProfile: { XCTFail("Unexpected reset") },
+                    resetProfile: { _ in XCTFail("Unexpected reset"); return false },
                     saveProfile: { _ in XCTFail("Unexpected save") }
                 )
                 XCTAssertTrue(store.needsRecovery, field)
@@ -212,6 +212,90 @@ final class OnboardingTests: XCTestCase {
     }
 
     @MainActor
+    func testUnavailableSuiteKeepsRecoveryClosedToChangesUntilItCanReadAgain() throws {
+        let suite = "DaysYetTests.availability.\(UUID().uuidString)"
+        let storage = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { storage.removePersistentDomain(forName: suite) }
+        var original = UserProfile.initial
+        original.customTargetName = "Existing goal"
+        original.isConfigured = true
+        XCTAssertTrue(ProfileRepository.save(original, to: storage))
+        let data = try XCTUnwrap(storage.data(forKey: "user-profile-v1"))
+        var current: UserDefaults?
+        let store = ProfileStore(
+            profile: ProfileRepository.read(from: current), appliesLaunchArguments: false,
+            resetProfile: { ProfileRepository.reset(onlyIfUnreadable: $0, in: current) },
+            saveProfile: { _ in XCTFail("Unexpected save") }
+        )
+        XCTAssertTrue(store.needsRecovery)
+        XCTAssertFalse(ProfileRepository.save(.initial, to: current))
+        store.retryReadingProfile()
+        store.discardUnreadableProfile()
+        XCTAssertTrue(store.needsRecovery)
+        store.update { _ in XCTFail("Unexpected edit") }
+        current = storage
+        store.retryReadingProfile()
+        XCTAssertFalse(store.needsRecovery)
+        XCTAssertEqual(store.profile.customTargetName, original.customTargetName)
+        XCTAssertEqual(storage.data(forKey: "user-profile-v1"), data)
+    }
+
+    @MainActor
+    func testReturningSuiteIsCheckedBeforeDeletingAnUnreadableValue() throws {
+        let suite = "DaysYetTests.returning.\(UUID().uuidString)"
+        let storage = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { storage.removePersistentDomain(forName: suite) }
+        let key = "user-profile-v1"
+        var original = UserProfile.initial
+        original.customTargetName = "Back online"
+        XCTAssertTrue(ProfileRepository.save(original, to: storage))
+        let data = try XCTUnwrap(storage.data(forKey: key))
+        // Simulate the suite returning between the retry and the deletion.
+        var available = false
+        let store = ProfileStore(
+            profile: ProfileRepository.read(from: available ? storage : nil), appliesLaunchArguments: false,
+            resetProfile: { onlyIfUnreadable in
+                available = true
+                XCTAssertTrue(onlyIfUnreadable)
+                return ProfileRepository.reset(onlyIfUnreadable: onlyIfUnreadable, in: storage)
+            },
+            saveProfile: { _ in XCTFail("Unexpected save") }
+        )
+        store.discardUnreadableProfile()
+        XCTAssertTrue(store.needsRecovery)
+        XCTAssertEqual(storage.data(forKey: key), data)
+        store.retryReadingProfile()
+        XCTAssertEqual(store.profile.customTargetName, original.customTargetName)
+        XCTAssertFalse(store.needsRecovery)
+
+        storage.set("invalid", forKey: key)
+        XCTAssertTrue(ProfileRepository.reset(onlyIfUnreadable: true, in: storage))
+        XCTAssertNil(storage.object(forKey: key))
+        XCTAssertEqual(ProfileRepository.read(from: storage)?.isConfigured, false)
+    }
+
+    @MainActor
+    func testFailedOrdinaryResetRetainsTheCurrentProfile() {
+        var original = UserProfile.initial
+        original.isConfigured = true
+        original.customTargetName = "Do not discard"
+        let store = ProfileStore(
+            profile: original, appliesLaunchArguments: false,
+            resetProfile: { onlyIfUnreadable in
+                XCTAssertFalse(onlyIfUnreadable)
+                return false
+            },
+            saveProfile: { _ in XCTFail("Unexpected save") }
+        )
+        store.reset()
+        XCTAssertTrue(store.needsRecovery)
+        XCTAssertEqual(store.profile, original)
+        store.retryReadingProfile()
+        XCTAssertFalse(store.needsRecovery)
+        XCTAssertEqual(store.profile, original)
+    }
+
+    @MainActor
     func testMissingAndUnreadableProfilesHaveDifferentLaunchPaths() throws {
         let suite = "DaysYetTests.recovery.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -227,7 +311,7 @@ final class OnboardingTests: XCTestCase {
             defaults.set(invalid, forKey: key)
             let store = ProfileStore(
                 profile: ProfileRepository.read(from: defaults), appliesLaunchArguments: false,
-                resetProfile: { XCTFail("Unexpected reset") },
+                resetProfile: { _ in XCTFail("Unexpected reset"); return false },
                 saveProfile: { _ in XCTFail("Unexpected save") }
             )
             XCTAssertTrue(store.needsRecovery)
@@ -269,7 +353,7 @@ final class OnboardingTests: XCTestCase {
             }
             let store = ProfileStore(
                 profile: read(), appliesLaunchArguments: false,
-                resetProfile: { resets += 1 }, saveProfile: { saved.append($0) }
+                resetProfile: { _ in resets += 1; return true }, saveProfile: { saved.append($0) }
             )
             XCTAssertTrue(store.needsRecovery)
             store.discardUnreadableProfile()
@@ -296,7 +380,7 @@ final class OnboardingTests: XCTestCase {
         let store = ProfileStore(
             profile: initial, appliesLaunchArguments: false,
             launchArguments: ["--screenshot-onboarding"],
-            resetProfile: { resets += 1 },
+            resetProfile: { _ in resets += 1; return true },
             saveProfile: { saved.append($0) }
         )
         XCTAssertEqual(store.profile, initial)
