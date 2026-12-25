@@ -7,6 +7,99 @@ import XCTest
 #endif
 
 final class OnboardingTests: XCTestCase {
+    func testCalendarSpecificEditorsUseTheSameGregorianLowerBound() throws {
+        let now = Date(timeIntervalSince1970: 1_709_164_800)
+        let calendars: [Calendar.Identifier] = [
+            .gregorian, .buddhist, .chinese, .coptic, .ethiopicAmeteMihret, .ethiopicAmeteAlem,
+            .hebrew, .iso8601, .indian, .islamic, .islamicCivil, .japanese, .persian,
+            .republicOfChina, .islamicTabular, .islamicUmmAlQura
+        ]
+        for timeZone in ["Asia/Tokyo", "America/Los_Angeles", "Pacific/Kiritimati"] {
+            var reference = Calendar(identifier: .gregorian)
+            reference.timeZone = try XCTUnwrap(TimeZone(identifier: timeZone))
+            let earliest = try XCTUnwrap(reference.date(from: DateComponents(year: 1900, month: 1, day: 1)))
+            for id in calendars {
+                var calendar = Calendar(identifier: id)
+                calendar.timeZone = reference.timeZone
+                let limits = ProfileDateLimits(now: now, calendar: calendar)
+                XCTAssertEqual(limits.birthDates, earliest...now)
+                let horizon = try XCTUnwrap(calendar.date(byAdding: .year, value: 100, to: now))
+                XCTAssertEqual(limits.startDates, earliest...horizon.addingTimeInterval(-60))
+                XCTAssertEqual(limits.targetDates(after: now), now.addingTimeInterval(60)...horizon)
+                XCTAssertEqual(limits.targetDates(after: limits.startDates.upperBound), horizon...horizon)
+                let laterStart = horizon.addingTimeInterval(3600)
+                let minimum = laterStart.addingTimeInterval(60)
+                XCTAssertEqual(limits.targetDates(after: laterStart), minimum...minimum)
+            }
+        }
+    }
+
+    func testUnreadableOrUnsupportedAgeDoesNotLoseOtherSettingsOrShowAFictitiousGoal() throws {
+        var source = UserProfile.initial
+        source.isConfigured = true
+        source.isHealthyLifeConfigured = true
+        source.customTargetName = "Keep"
+        source.workActivity.name = "Work"
+        let data = try JSONEncoder().encode(source)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        for invalid in [nil, NSNull(), "75", true, -1, 49.99, 110.01, 1e100] as [Any?] {
+            json["healthyLifeYears"] = invalid
+            let loaded = try JSONDecoder().decode(UserProfile.self, from: JSONSerialization.data(withJSONObject: json))
+            XCTAssertTrue(loaded.isConfigured)
+            XCTAssertFalse(loaded.isHealthyLifeConfigured)
+            XCTAssertEqual(loaded.healthyLifeYears, UserProfile.initial.healthyLifeYears)
+            XCTAssertEqual(loaded.birthDate, source.birthDate)
+            XCTAssertEqual(loaded.customTargetName, source.customTargetName)
+            XCTAssertEqual(loaded.workActivity, source.workActivity)
+            XCTAssertTrue(TimeProgressCalculator.snapshot(for: .healthyLife, profile: loaded).requiresSetup)
+        }
+    }
+
+    func testInvalidSetupFlagCannotExposeAnUnconfirmedGoal() throws {
+        var profile = UserProfile.initial
+        profile.isConfigured = true
+        profile.healthyLifeYears = 82.5
+        profile.customTargetName = "Retained"
+        let data = try JSONEncoder().encode(profile)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        for flag in [NSNull(), "true", 1, []] as [Any] {
+            object["isHealthyLifeConfigured"] = flag
+            let encoded = try JSONSerialization.data(withJSONObject: object)
+            let restored = try JSONDecoder().decode(UserProfile.self, from: encoded)
+            XCTAssertTrue(restored.isConfigured)
+            XCTAssertFalse(restored.isHealthyLifeConfigured)
+            XCTAssertEqual(restored.healthyLifeYears, 82.5)
+            XCTAssertEqual(restored.customTargetName, profile.customTargetName)
+            XCTAssertTrue(TimeProgressCalculator.snapshot(for: .healthyLife, profile: restored).requiresSetup)
+        }
+    }
+
+    func testAgeBoundsAndFractionalGoalsSurviveLoadingAndEditing() throws {
+        var profile = UserProfile.initial
+        profile.isConfigured = true
+        profile.isHealthyLifeConfigured = true
+        for valid in [50, 73.5, 110] as [Double] {
+            profile.healthyLifeYears = valid
+            var decoded = try JSONDecoder().decode(UserProfile.self, from: JSONEncoder().encode(profile))
+            XCTAssertEqual(decoded.healthyLifeYears, valid)
+            XCTAssertTrue(decoded.isHealthyLifeConfigured)
+            for invalid in [Double.infinity, -.infinity, .nan, 49, 111] {
+                decoded.healthyLifeYears = invalid
+                XCTAssertEqual(decoded.healthyLifeYears, valid)
+            }
+            XCTAssertFalse(TimeProgressCalculator.snapshot(for: .healthyLife, profile: decoded).requiresSetup)
+        }
+    }
+
+    @MainActor
+    func testInvalidOnboardingGoalKeepsHealthyLifeOptional() {
+        let store = ProfileStore(profile: .initial, appliesLaunchArguments: false, saveProfile: { _ in })
+        store.completeOnboarding(birthDate: .now, healthyLifeYears: .infinity)
+        XCTAssertTrue(store.profile.isConfigured)
+        XCTAssertFalse(store.profile.isHealthyLifeConfigured)
+        XCTAssertEqual(store.profile.dashboardMetrics, [.week, .month, .year])
+    }
+
 #if DEBUG
     @MainActor
     func testScreenshotLaunchesNeverReadSaveOrResetTheRealProfile() {
