@@ -41,3 +41,34 @@ struct MacDockTileDisplayState {
 enum MacDockTileAction: String {
     case openGroup, settings, returnToEdge, quit
 }
+
+/// A pipe read can split a line or include several complete lines. The
+/// exclusive byte limit applies to one line, including its trailing LF.
+struct MacDockTileLineReader {
+    private let limit: Int
+    private var partial = Data()
+
+    init(limit: Int) {
+        precondition(limit > 1)
+        self.limit = limit
+    }
+
+    /// Consume only the next line, so callers can stop between actions.
+    mutating func next(from unread: inout Data) throws -> Data? {
+        guard !unread.isEmpty else { return nil }
+        let available = limit - 1 - partial.count
+        guard let newline = unread.prefix(available).firstIndex(of: 10) else {
+            guard unread.count < available else { throw CocoaError(.fileReadTooLarge) }
+            partial.append(unread)
+            unread = Data()
+            return nil
+        }
+
+        let bytes = unread[..<newline]
+        unread = unread[unread.index(after: newline)...]
+        guard !partial.isEmpty else { return bytes }
+        partial.append(bytes)
+        defer { partial = Data() }
+        return partial
+    }
+}

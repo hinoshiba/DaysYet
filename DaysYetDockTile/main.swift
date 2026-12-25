@@ -5,7 +5,7 @@ import AppKit
 @MainActor
 final class DockTileDelegate: NSObject, NSApplicationDelegate {
     private var message: MacDockTileMessage?
-    private var buffer = Data()
+    private var updates = MacDockTileLineReader(limit: 2_000_000)
     private var stopping = false
     private var parentMonitor: DispatchSourceProcess?
 
@@ -27,34 +27,36 @@ final class DockTileDelegate: NSObject, NSApplicationDelegate {
         parentMonitor = monitor
         FileHandle.standardInput.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
-            Task { @MainActor in self?.receive(data) }
+            if data.isEmpty { handle.readabilityHandler = nil }
+            DispatchQueue.main.async { [weak self] in self?.receive(data) }
         }
     }
 
     private func receive(_ data: Data) {
         guard !stopping else { return }
         guard !data.isEmpty else { shutdown(); return }
-        buffer.append(data)
-        guard buffer.count < 2_000_000 else { shutdown(); return }
-        while let newline = buffer.firstIndex(of: 10) {
-            let line = buffer.prefix(upTo: newline)
-            buffer.removeSubrange(...newline)
-            guard let update = try? JSONDecoder().decode(MacDockTileMessage.self, from: line),
-                  let image = NSImage(data: update.image) else { shutdown(); return }
-            message = update
-            let tile = NSApp.dockTile
-            let view = NSImageView(frame: NSRect(origin: .zero, size: tile.size))
-            view.image = image
-            view.imageScaling = .scaleProportionallyUpOrDown
-            view.autoresizingMask = [.width, .height]
-            view.setAccessibilityLabel(update.accessibilityLabel)
-            tile.contentView = view
-            if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
-            tile.display()
-            if let revision = update.displayRevision {
-                let line = MacDockTileDisplayState.acknowledgement(revision) + "\n"
-                try? FileHandle.standardOutput.write(contentsOf: Data(line.utf8))
+        var unread = data
+        do {
+            while !stopping, let line = try updates.next(from: &unread) {
+                guard let update = try? JSONDecoder().decode(MacDockTileMessage.self, from: line),
+                      let image = NSImage(data: update.image) else { shutdown(); return }
+                message = update
+                let tile = NSApp.dockTile
+                let view = NSImageView(frame: NSRect(origin: .zero, size: tile.size))
+                view.image = image
+                view.imageScaling = .scaleProportionallyUpOrDown
+                view.autoresizingMask = [.width, .height]
+                view.setAccessibilityLabel(update.accessibilityLabel)
+                tile.contentView = view
+                if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
+                tile.display()
+                if let revision = update.displayRevision {
+                    let line = MacDockTileDisplayState.acknowledgement(revision) + "\n"
+                    try? FileHandle.standardOutput.write(contentsOf: Data(line.utf8))
+                }
             }
+        } catch {
+            shutdown()
         }
     }
 

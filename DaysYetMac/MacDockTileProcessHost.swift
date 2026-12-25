@@ -113,7 +113,7 @@ private final class MacDockTileProcess {
     private let process = Process()
     private let input = Pipe()
     private let output = Pipe()
-    private var outputBuffer = Data()
+    private var replies = MacDockTileLineReader(limit: 4096)
     private var stopped = false
     private var displayState = MacDockTileDisplayState()
     var displayIsCurrent: Bool { !stopped && process.isRunning && displayState.isCurrent }
@@ -134,7 +134,7 @@ private final class MacDockTileProcess {
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
             if data.isEmpty { handle.readabilityHandler = nil }
-            Task { @MainActor in self?.receive(data) }
+            DispatchQueue.main.async { [weak self] in self?.receive(data) }
         }
         process.terminationHandler = { [weak self] _ in
             Task { @MainActor in
@@ -173,12 +173,15 @@ private final class MacDockTileProcess {
 
     private func receive(_ data: Data) {
         guard !stopped, !data.isEmpty else { return }
-        outputBuffer.append(data)
-        guard outputBuffer.count < 4096 else { failed(); return }
-        while let newline = outputBuffer.firstIndex(of: 10) {
-            let line = String(data: outputBuffer.prefix(upTo: newline), encoding: .utf8)
-            outputBuffer.removeSubrange(...newline)
-            if let line, !displayState.receive(line), let command = MacDockTileAction(rawValue: line) { action(command) }
+        var unread = data
+        do {
+            // An action such as returnToEdge can synchronously stop this helper.
+            while !stopped, let bytes = try replies.next(from: &unread) {
+                guard let line = String(data: bytes, encoding: .utf8) else { continue }
+                if !displayState.receive(line), let command = MacDockTileAction(rawValue: line) { action(command) }
+            }
+        } catch {
+            failed()
         }
     }
 
