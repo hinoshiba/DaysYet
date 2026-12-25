@@ -33,6 +33,25 @@ extension UserProfile {
         return inputs
     }
 
+    /// A single entry can repeat a slot. All matching slots share the same
+    /// instant, profile and calendar, so keep one result for this render.
+    func widgetSnapshots(
+        for metrics: [MetricKind], now: Date, calendar: Calendar = .autoupdatingCurrent
+    ) -> [MetricSnapshot] {
+        var values: [MetricSnapshot] = []
+        values.reserveCapacity(metrics.count)
+        for (index, metric) in metrics.enumerated() {
+            if let previous = metrics[..<index].firstIndex(of: metric) {
+                values.append(values[previous])
+            } else {
+                values.append(TimeProgressCalculator.snapshot(
+                    for: metric, profile: self, now: now, calendar: calendar
+                ))
+            }
+        }
+        return values
+    }
+
     private static let widgetDefaults = UserProfile.initial
 }
 
@@ -70,7 +89,9 @@ struct WidgetTimelineDates {
                 entries.append(now.addingTimeInterval(TimeInterval(offset * 60)))
             }
         }
-        for metric in metrics {
+        // An explicit intent can repeat a metric in several positions.
+        // Keep the positions, but request each set of boundaries once.
+        for (index, metric) in metrics.enumerated() where !metrics[..<index].contains(metric) {
             entries.append(contentsOf: TimeProgressCalculator.transitionDates(
                 for: metric, profile: profile, after: now, through: end, calendar: calendar
             ))

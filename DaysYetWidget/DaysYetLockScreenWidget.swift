@@ -16,7 +16,6 @@ struct DaysYetLockScreenConfigurationIntent: WidgetConfigurationIntent {
 
 struct DaysYetLockScreenTimelineEntry: TimelineEntry {
     var date: Date
-    let configuration: DaysYetLockScreenConfigurationIntent
     let profile: UserProfile
     let metric: MetricKind
 }
@@ -30,7 +29,11 @@ struct DaysYetLockScreenTimelineProvider: AppIntentTimelineProvider {
         for configuration: DaysYetLockScreenConfigurationIntent,
         in context: Context
     ) async -> DaysYetLockScreenTimelineEntry {
-        makeEntry(date: .now, configuration: configuration)
+        makeEntry(
+            date: .now,
+            configuration: configuration,
+            profile: ProfileRepository.loadForWidget(isPreview: context.isPreview)
+        )
     }
 
     func timeline(
@@ -39,11 +42,14 @@ struct DaysYetLockScreenTimelineProvider: AppIntentTimelineProvider {
     ) async -> Timeline<DaysYetLockScreenTimelineEntry> {
         let now = Date.now
         let calendar = Calendar.autoupdatingCurrent
-        let profile = ProfileRepository.load()
-        let firstEntry = makeEntry(date: now, configuration: configuration, profile: profile)
+        let firstEntry = makeEntry(
+            date: now,
+            configuration: configuration,
+            profile: ProfileRepository.loadForWidget(isPreview: context.isPreview)
+        )
         let schedule = WidgetTimelineDates(
             now: now, calendar: calendar, cadence: .fiveMinutes,
-            metrics: [firstEntry.metric], profile: profile
+            metrics: [firstEntry.metric], profile: firstEntry.profile
         )
         let entries = schedule.dates.map { date in
             var entry = firstEntry
@@ -56,12 +62,11 @@ struct DaysYetLockScreenTimelineProvider: AppIntentTimelineProvider {
     private func makeEntry(
         date: Date,
         configuration: DaysYetLockScreenConfigurationIntent,
-        profile: UserProfile = ProfileRepository.load()
+        profile: UserProfile
     ) -> DaysYetLockScreenTimelineEntry {
         let metric = configuration.metric.resolved(profile: profile)
         return DaysYetLockScreenTimelineEntry(
             date: date,
-            configuration: configuration,
             profile: profile.widgetInputs(for: [metric]),
             metric: metric
         )

@@ -27,6 +27,10 @@ Existing Work hours times and metric selections are retained during migration; a
 
 Study plans use an in-app calendar without reading or writing the device's calendar events. Study plan names may be visible in selected widgets or the Mac panel. All study settings are saved and deleted with the device's profile.
 
+## Widget previews and timelines
+
+Widget gallery previews use initial sample values and skip the shared profile read. Installed widgets continue to use their configured metrics. A small circle widget resolves all slots in order, then keeps only the first four for entry data, colors and scheduled updates. Medium and large circles can show all eight. An installed widget can still display the personal metrics selected for its visible slots.
+
 ## App-switcher previews
 
 On iPhone and iPad, DaysYet covers the scene’s standard windows with the app name when the scene deactivates or enters the background. This also covers presented date and schedule editors. A temporary system interruption can show the same cover. The app removes it on activation without dismissing the editor or saving a draft. The cover does not change widget visibility or prevent screenshots of the active app.

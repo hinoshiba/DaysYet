@@ -7,6 +7,82 @@ import XCTest
 #endif
 
 final class WidgetLayoutConfigurationTests: XCTestCase {
+    func testGalleryPreviewNeverReadsTheSharedProfile() {
+        var profile = UserProfile.initial
+        profile.isConfigured = true
+        profile.customTargetName = "Private milestone"
+        var reads = 0
+        func readProfile() -> UserProfile? {
+            reads += 1
+            return profile
+        }
+
+        let preview = ProfileRepository.loadForWidget(isPreview: true, readProfile: readProfile)
+        XCTAssertEqual(reads, 0)
+        XCTAssertFalse(preview.isConfigured)
+        XCTAssertTrue(preview.customTargetName.isEmpty)
+        let live = ProfileRepository.loadForWidget(isPreview: false, readProfile: readProfile)
+        XCTAssertEqual(reads, 1)
+        XCTAssertEqual(live, profile)
+        let unavailable = ProfileRepository.loadForWidget(isPreview: false) { nil }
+        XCTAssertFalse(unavailable.isConfigured)
+        XCTAssertTrue(unavailable.customTargetName.isEmpty)
+    }
+
+    func testSmallCircleTimelineExcludesHiddenSchedulesAndRepeatedSlotTransitions() {
+        var profile = UserProfile.initial
+        profile.workActivity.name = "Private work"
+        profile.studySchedule.name = "Private study"
+        profile.customTargetName = "Private milestone"
+        profile.isHealthyLifeConfigured = true
+        let metrics: [MetricKind] = [
+            .week, .week, .year, .month, .customLife, .workday, .study, .healthyLife
+        ]
+        XCTAssertEqual(CircleWidgetSize.medium.visibleMetrics(metrics), metrics)
+        XCTAssertEqual(CircleWidgetSize.large.visibleMetrics(metrics), metrics)
+        let visible = CircleWidgetSize.small.visibleMetrics(metrics)
+        XCTAssertEqual(visible, [.week, .week, .year, .month])
+        let inputs = profile.widgetInputs(for: visible)
+        XCTAssertTrue(inputs.customTargetName.isEmpty)
+        XCTAssertFalse(inputs.isHealthyLifeConfigured)
+        XCTAssertTrue(inputs.workActivity.name.isEmpty)
+        XCTAssertTrue(inputs.studySchedule.name.isEmpty)
+
+        let now = Date(timeIntervalSince1970: 1_772_951_819.125)
+        let target = now.addingTimeInterval(457.5)
+        profile.customTargetStartDate = now.addingTimeInterval(-86_400)
+        profile.customTargetDate = target
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        for cadence in WidgetTimelineDates.Cadence.allCases {
+            func dates(_ selection: [MetricKind]) -> [Date] {
+                WidgetTimelineDates(
+                    now: now, calendar: calendar, cadence: cadence,
+                    metrics: selection, profile: profile.widgetInputs(for: selection)
+                ).dates
+            }
+            XCTAssertTrue(dates(metrics).contains(target))
+            XCTAssertFalse(dates(visible).contains(target))
+            XCTAssertEqual(dates(visible), dates([.week, .year, .month]))
+            XCTAssertEqual(dates([.customLife, .customLife]), dates([.customLife]))
+        }
+    }
+
+    func testRepeatedMetricsKeepTheirPositionsAndRefreshAtTheNextInstant() {
+        let metrics: [MetricKind] = [.study, .workday, .week, .study, .week, .month, .week, .study]
+        var profile = UserProfile.initial
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        for instant in [1_772_951_819.125, 1_773_225_630.0] {
+            let now = Date(timeIntervalSince1970: instant)
+            profile.studySchedule.name = "Study \(instant)"
+            let snapshots = profile.widgetSnapshots(for: metrics, now: now, calendar: calendar)
+            XCTAssertEqual(snapshots, metrics.map {
+                TimeProgressCalculator.snapshot(for: $0, profile: profile, now: now, calendar: calendar)
+            })
+        }
+    }
+
     func testWidgetKeepsOnlyInputsOfItsResolvedMetrics() {
         var profile = UserProfile.initial
         profile.birthDate = Date(timeIntervalSince1970: 300_000_000)
