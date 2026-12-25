@@ -6,6 +6,20 @@ final class OnboardingFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testBackgroundingKeepsTheOpenBirthDateEditorUsable() {
+        let app = launchOnboarding(language: "en", locale: "en_US")
+        app.buttons["onboarding.continue"].tap()
+        let picker = app.datePickers["onboarding.birthDate"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 6))
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 12))
+        app.activate()
+        XCTAssertTrue(picker.waitForExistence(timeout: 6))
+        app.buttons["onboarding.skip"].tap()
+        XCTAssertTrue(app.buttons["onboarding.continue"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
     func testUnreadableProfileKeepsEditingClosedAfterRetryAndCancel() {
         let app = XCUIApplication()
         // A volatile launch argument shadows the stored value for this process only.
