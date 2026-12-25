@@ -665,17 +665,48 @@ enum MacWidgetSurface {
         }
     }
 
+    /// Controller-local and bounded to one outline. Pointer positions are
+    /// never stored. All drawing inputs, including animation progress, are
+    /// part of the key so transparent corners stay click-through.
+    final class HitTestCache {
+        fileprivate struct Shape: Equatable {
+            let size: CGSize
+            let edge: MacWidgetEdge
+            let selectedIndex: CGFloat
+            let scale: Double
+            let topCameraInset: CGFloat
+            let topNotchWidth: CGFloat
+            let metricCount: Int
+            let hoverScale: Double
+            let detailScale: Double
+            let magnifications: [Int: CGFloat]
+            let sideExpansion: CGFloat?
+        }
+
+        fileprivate var last: (shape: Shape, path: CGPath)?
+    }
+
     static func contains(_ point: CGPoint, in size: CGSize, edge: MacWidgetEdge, selectedIndex: CGFloat,
                          scale: Double, topCameraInset: CGFloat = 0, topNotchWidth: CGFloat = 0,
                          metricCount: Int = 3, hoverScale: Double = 1, detailScale: Double = 1,
-                         magnifications: [Int: CGFloat] = [:], sideExpansion: CGFloat? = nil) -> Bool {
+                         magnifications: [Int: CGFloat] = [:], sideExpansion: CGFloat? = nil,
+                         cache: HitTestCache? = nil) -> Bool {
         if edge == .top, point.y < topCameraInset {
             return topCameraHoverFrame(in: size, scale: scale, topCameraInset: topCameraInset,
                                        topNotchWidth: topNotchWidth).contains(point)
         }
-        return path(in: size, edge: edge, selectedIndex: selectedIndex, scale: scale,
-                    topCameraInset: topCameraInset, topNotchWidth: topNotchWidth, metricCount: metricCount,
-                    hoverScale: hoverScale, detailScale: detailScale, magnifications: magnifications,
-                    sideExpansion: sideExpansion).contains(point)
+        let shape = HitTestCache.Shape(
+            size: size, edge: edge, selectedIndex: selectedIndex, scale: scale,
+            topCameraInset: topCameraInset, topNotchWidth: topNotchWidth, metricCount: metricCount,
+            hoverScale: hoverScale, detailScale: detailScale, magnifications: magnifications,
+            sideExpansion: sideExpansion
+        )
+        if let last = cache?.last, last.shape == shape { return last.path.contains(point) }
+        let outline = path(in: size, edge: edge, selectedIndex: selectedIndex, scale: scale,
+                           topCameraInset: topCameraInset, topNotchWidth: topNotchWidth, metricCount: metricCount,
+                           hoverScale: hoverScale, detailScale: detailScale, magnifications: magnifications,
+                           sideExpansion: sideExpansion)
+        cache?.last = (shape, outline)
+        return outline.contains(point)
     }
 }

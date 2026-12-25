@@ -63,6 +63,7 @@ final class MacWidgetController: ObservableObject {
     var directDockDrag: MacDockDirectDragController?
 #endif
     private var panel: MacWidgetPanel?
+    private let hitTestCache = MacWidgetSurface.HitTestCache()
     private var nativeDockInputPanel: NSPanel?
     private var dockGroupPanel: MacWidgetPanel?
     private var dockGroupScreen: NSScreen?
@@ -156,8 +157,14 @@ final class MacWidgetController: ObservableObject {
     }
 
     var indexedMagnifications: [Int: CGFloat] {
-        Dictionary(uniqueKeysWithValues: activeMetrics.enumerated().compactMap { index, metric in
-            hoverMagnifications[metric].map { (index, $0) }
+        indexedMagnifications(for: activeMetrics)
+    }
+
+    private func indexedMagnifications(for metrics: [MetricKind]) -> [Int: CGFloat] {
+        let values = hoverMagnifications
+        guard !values.isEmpty else { return [:] }
+        return Dictionary(uniqueKeysWithValues: metrics.enumerated().compactMap { index, metric in
+            values[metric].map { (index, $0) }
         })
     }
 
@@ -463,7 +470,6 @@ final class MacWidgetController: ObservableObject {
     }
 
     func showSettings() {
-        fputs("DIAGNOSTIC showSettings active=\(NSApp.isActive) visible=\(settingsWindow?.isVisible.description ?? "nil") minimized=\(settingsWindow?.isMiniaturized.description ?? "nil")\n", stderr)
         if settingsWindow == nil {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 780, height: 660),
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -707,28 +713,34 @@ final class MacWidgetController: ObservableObject {
             return
         }
         let pointer = NSEvent.mouseLocation
-        let local = CGPoint(x: pointer.x - panel.frame.minX, y: panel.frame.maxY - pointer.y)
-        let inside = panel.frame.contains(pointer) && MacWidgetSurface.contains(local, in: panel.frame.size,
-                                               edge: preferences.edge, selectedIndex: selectionPosition,
-                                               scale: preferences.scale, topCameraInset: topInfo.cameraInset,
-                                               topNotchWidth: topInfo.notchWidth, metricCount: activeMetrics.count,
-                                               hoverScale: hoverScaleLimit, detailScale: preferences.detailScale,
-                                               magnifications: indexedMagnifications, sideExpansion: sideHoverExpansion)
+        let frame = panel.frame
+        let inFrame = frame.contains(pointer)
+        // Skip row calculations for global events outside the panel. The
+        // camera proximity region and hover exit handling still run below.
+        let local = CGPoint(x: pointer.x - frame.minX, y: frame.maxY - pointer.y)
+        let panelMetrics = inFrame ? activeMetrics : []
+        let magnifications = inFrame ? indexedMagnifications(for: panelMetrics) : [:]
+        let inside = inFrame && MacWidgetSurface.contains(local, in: frame.size,
+            edge: preferences.edge, selectedIndex: selectionPosition, scale: preferences.scale,
+            topCameraInset: topInfo.cameraInset, topNotchWidth: topInfo.notchWidth, metricCount: panelMetrics.count,
+            hoverScale: hoverScaleLimit, detailScale: preferences.detailScale,
+            magnifications: magnifications, sideExpansion: sideHoverExpansion, cache: hitTestCache)
         // Transparent corners and the unused space beside the moving detail must
         // allow clicks to reach the application underneath the widget.
-        panel.ignoresMouseEvents = !inside
+        let ignoresEvents = !inside
+        if panel.ignoresMouseEvents != ignoresEvents { panel.ignoresMouseEvents = ignoresEvents }
         if preferences.edge == .top {
-            let overCamera = MacWidgetSurface.topCameraHoverFrame(in: panel.frame.size,
+            let overCamera = MacWidgetSurface.topCameraHoverFrame(in: frame.size,
                 scale: preferences.scale, topCameraInset: topInfo.cameraInset,
                 topNotchWidth: topInfo.notchWidth).contains(local)
-            let index = MacWidgetSurface.topHoverIndex(at: local, in: panel.frame.size,
+            let index = MacWidgetSurface.topHoverIndex(at: local, in: frame.size,
                 scale: preferences.scale, topCameraInset: topInfo.cameraInset,
                 topNotchWidth: topInfo.notchWidth, proximity: !isExpanded)
             let inHoverRegion = overCamera || index != nil
             if !inHoverRegion { suppressTopHoverUntilExit = false }
             setHovered(inside || inHoverRegion)
             if inHoverRegion, !suppressTopHoverUntilExit {
-                let metrics = activeMetrics
+                let metrics = inFrame ? panelMetrics : activeMetrics
                 if let index, metrics.indices.contains(index) {
                     beginMetricHover(metrics[index])
                 } else if overCamera, let metric = selectedMetric.flatMap({ metrics.contains($0) ? $0 : nil }) ?? metrics.first {
@@ -739,18 +751,19 @@ final class MacWidgetController: ObservableObject {
                 intentTask?.cancel()
                 intentTask = nil
             }
+        } else if inside {
+            let index = MacWidgetSurface.sideHoverIndex(at: local, in: frame.size,
+                edge: preferences.edge, scale: preferences.scale, metricCount: panelMetrics.count,
+                magnifications: magnifications, detailScale: preferences.detailScale)
+            sideHoverChanged(inside: true, metric: index.map { panelMetrics[$0] })
         } else {
-            let index = MacWidgetSurface.sideHoverIndex(at: local, in: panel.frame.size,
-                edge: preferences.edge, scale: preferences.scale, metricCount: activeMetrics.count,
-                magnifications: indexedMagnifications, detailScale: preferences.detailScale)
-            sideHoverChanged(inside: inside, metric: index.map { activeMetrics[$0] })
+            sideHoverChanged(inside: false, metric: nil)
         }
     }
 
     private func handlePointerEvent(_ event: NSEvent) -> Bool {
         guard let panel, [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown].contains(event.type) else { return false }
         if isSettling { return true }
-        fputs("DIAGNOSTIC event=\(event.type.rawValue) count=\(event.clickCount) time=\(event.timestamp) active=\(NSApp.isActive) pressed=\(pointerInteraction.isPressed)\n", stderr)
         let pointer: NSPoint
         if let quartzEvent = event.cgEvent, let primaryScreen = NSScreen.screens.first {
             // Use the event's recorded global point: a busy main thread may
@@ -767,12 +780,13 @@ final class MacWidgetController: ObservableObject {
                 return false
             }
             let local = CGPoint(x: pointer.x - panel.frame.minX, y: panel.frame.maxY - pointer.y)
+            let metrics = activeMetrics
             guard MacWidgetSurface.contains(local, in: panel.frame.size, edge: preferences.edge,
                     selectedIndex: selectionPosition, scale: preferences.scale,
                     topCameraInset: topInfo.cameraInset, topNotchWidth: topInfo.notchWidth,
-                    metricCount: activeMetrics.count, hoverScale: hoverScaleLimit,
-                    detailScale: preferences.detailScale, magnifications: indexedMagnifications,
-                    sideExpansion: sideHoverExpansion) else { return false }
+                    metricCount: metrics.count, hoverScale: hoverScaleLimit,
+                    detailScale: preferences.detailScale, magnifications: indexedMagnifications(for: metrics),
+                    sideExpansion: sideHoverExpansion, cache: hitTestCache) else { return false }
             animationPointerTimer?.invalidate()
             // Stop a resize already in flight before taking its drag anchor.
             let currentFrame = panel.frame
@@ -794,7 +808,6 @@ final class MacWidgetController: ObservableObject {
         case .leftMouseUp:
             guard pointerInteraction.isPressed else { return false }
             let completion = finishPointerPress(at: pointer, doubleClickInterval: NSEvent.doubleClickInterval)
-            fputs("DIAGNOSTIC completion=\(completion)\n", stderr)
             if case .drag(let placement) = completion {
                 settleDrop(placement)
                 return true
@@ -1821,13 +1834,14 @@ final class MacWidgetController: ObservableObject {
         let scale = MacWidgetPlacement.clampedScale(preferences.scale)
         let local = CGPoint(x: pointer.x - panel.frame.minX, y: panel.frame.maxY - pointer.y)
         let metrics = activeMetrics
+        let magnifications = indexedMagnifications(for: metrics)
         guard let index = MacWidgetSurface.sideHoverIndex(at: local, in: panel.frame.size,
-                edge: preferences.edge, scale: scale, metricCount: metrics.count, magnifications: indexedMagnifications,
+                edge: preferences.edge, scale: scale, metricCount: metrics.count, magnifications: magnifications,
                 detailScale: preferences.detailScale),
               MacWidgetSurface.contains(local, in: panel.frame.size,
                 edge: preferences.edge, selectedIndex: selectionPosition, scale: scale,
                 metricCount: metrics.count, hoverScale: hoverScaleLimit, detailScale: preferences.detailScale,
-                magnifications: indexedMagnifications, sideExpansion: sideHoverExpansion) else { return }
+                magnifications: magnifications, sideExpansion: sideHoverExpansion, cache: hitTestCache) else { return }
         if metrics.indices.contains(index) { beginMetricHover(metrics[index]) }
     }
 
