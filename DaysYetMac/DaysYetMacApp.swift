@@ -36,7 +36,7 @@ final class MacAppModel {
 
     private init() {
 #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--screenshot-mode") {
+        if ProfileStore.usesSampleProfile(ProcessInfo.processInfo.arguments) {
             // Isolate panel edits during UI review from the user's preferences.
             let suite = "com.hinoshiba.daysyet.screenshots.\(UUID().uuidString)"
             guard let defaults = UserDefaults(suiteName: suite) else {
@@ -83,7 +83,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         model.controller.setupController = model.setupController
 #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
-        if arguments.contains("--screenshot-mode") {
+        if ProfileStore.usesSampleProfile(arguments) {
             if arguments.contains("--screenshot-study-days") { model.controller.showSettings() }
             return
         }

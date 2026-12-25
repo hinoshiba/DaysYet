@@ -150,9 +150,9 @@ final class WidgetLayoutConfigurationTests: XCTestCase {
         var saved: Data?
         var initial = UserProfile.initial
         initial.circleWidgetSettings.metrics = [.activity, .workday, .study, .month, .year]
-        let store = ProfileStore(profile: initial, appliesLaunchArguments: false) {
+        let store = ProfileStore(profile: initial, appliesLaunchArguments: false, saveProfile: {
             saved = try? JSONEncoder().encode($0)
-        }
+        })
         for layout in [WidgetLayout.circles, .rows, .circles] {
             store.update { $0.widgetLayout = layout }
             let restored = try JSONDecoder().decode(UserProfile.self, from: XCTUnwrap(saved))

@@ -6,19 +6,33 @@ import WidgetKit
 final class ProfileStore: ObservableObject {
     @Published private(set) var profile: UserProfile
     private let saveProfile: (UserProfile) -> Void
+    private let resetProfile: () -> Void
+
+#if DEBUG
+    static func usesSampleProfile(_ arguments: [String]) -> Bool {
+        arguments.contains("--screenshot-mode") || arguments.contains("--screenshot-onboarding")
+    }
+#endif
 
     init(
-        profile: UserProfile = ProfileRepository.load(),
+        profile: @autoclosure () -> UserProfile = ProfileRepository.load(),
         appliesLaunchArguments: Bool = true,
+        launchArguments: [String]? = nil,
+        resetProfile: @escaping () -> Void = {
+            ProfileRepository.reset()
+            WidgetCenter.shared.reloadAllTimelines()
+        },
         saveProfile: @escaping (UserProfile) -> Void = {
             ProfileRepository.save($0)
             WidgetCenter.shared.reloadAllTimelines()
         }
     ) {
 #if DEBUG
-        let arguments = appliesLaunchArguments ? ProcessInfo.processInfo.arguments : []
-        // Synthetic UI-review data must never replace a person’s saved profile.
-        self.saveProfile = arguments.contains("--screenshot-mode") ? { _ in } : saveProfile
+        let arguments = appliesLaunchArguments ? (launchArguments ?? ProcessInfo.processInfo.arguments) : []
+        // Sample sessions must neither read nor replace a saved profile or reload real widgets.
+        let usesSample = Self.usesSampleProfile(arguments)
+        self.saveProfile = usesSample ? { _ in } : saveProfile
+        self.resetProfile = usesSample ? {} : resetProfile
         if arguments.contains("--screenshot-onboarding") {
             var screenshotProfile = UserProfile.initial
             screenshotProfile.isConfigured = false
@@ -71,16 +85,17 @@ final class ProfileStore: ObservableObject {
             screenshotProfile.isConfigured = true
             self.profile = screenshotProfile
         } else if arguments.contains("--skip-onboarding") {
-            var previewProfile = profile
+            var previewProfile = profile()
             previewProfile.isConfigured = true
             previewProfile.isHealthyLifeConfigured = true
             self.profile = previewProfile
         } else {
-            self.profile = profile
+            self.profile = profile()
         }
 #else
         self.saveProfile = saveProfile
-        self.profile = profile
+        self.resetProfile = resetProfile
+        self.profile = profile()
 #endif
     }
 
@@ -104,8 +119,11 @@ final class ProfileStore: ObservableObject {
         if updated.customTargetDate < minimumTarget {
             updated.customTargetDate = minimumTarget
         }
+        // Re-selecting an existing value should not redraw views, rewrite the
+        // App Group profile or request another widget timeline.
+        guard updated != profile else { return }
         profile = updated
-        persist()
+        saveProfile(updated)
     }
 
     func setDashboardMetric(_ metric: MetricKind, at index: Int) {
@@ -208,18 +226,7 @@ final class ProfileStore: ObservableObject {
     }
 
     func reset() {
-#if DEBUG
-        if !ProcessInfo.processInfo.arguments.contains("--screenshot-mode") {
-            ProfileRepository.reset()
-        }
-#else
-        ProfileRepository.reset()
-#endif
+        resetProfile()
         profile = .initial
-        WidgetCenter.shared.reloadAllTimelines()
-    }
-
-    private func persist() {
-        saveProfile(profile)
     }
 }
