@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 enum WeekStartDay: Int, Codable, CaseIterable, Identifiable, Sendable {
     case system = 0
@@ -44,8 +45,30 @@ struct ActivitySchedule: Codable, Equatable, Sendable {
     /// Foundation weekday numbers; overnight activity belongs to its start day.
     var activeWeekdays: Set<Int>
 
-    static let daily = ActivitySchedule(startMinute: 7 * 60, endMinute: 23 * 60)
-    static let work = ActivitySchedule(startMinute: 9 * 60, endMinute: 18 * 60, activeWeekdays: Set(2...6))
+    private struct ClockKey: Equatable, Sendable {
+        let day: Date
+        let calendar: Calendar
+        let startMinute: Int
+        let endMinute: Int
+    }
+
+    private struct Hours: Sendable {
+        let key: ClockKey
+        let interval: DateInterval
+    }
+
+    // Overnight schedules can need two consecutive dates on every refresh.
+    // The cache stores only clock conversions. Weekday eligibility is always
+    // checked by the caller and names never participate in time calculations.
+    private let cache = OSAllocatedUnfairLock<(Hours?, Hours?)>(initialState: (nil, nil))
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.name == rhs.name && lhs.startMinute == rhs.startMinute
+            && lhs.endMinute == rhs.endMinute && lhs.activeWeekdays == rhs.activeWeekdays
+    }
+
+    static var daily: Self { ActivitySchedule(startMinute: 7 * 60, endMinute: 23 * 60) }
+    static var work: Self { ActivitySchedule(startMinute: 9 * 60, endMinute: 18 * 60, activeWeekdays: Set(2...6)) }
 
     init(name: String = "", startMinute: Int, endMinute: Int, activeWeekdays: Set<Int> = Set(1...7)) {
         self.name = name
@@ -74,6 +97,50 @@ struct ActivitySchedule: Codable, Equatable, Sendable {
 
     var normalized: ActivitySchedule {
         ActivitySchedule(name: name, startMinute: startMinute, endMinute: endMinute, activeWeekdays: activeWeekdays)
+    }
+
+    static func fixedCalendar(_ calendar: Calendar) -> Calendar {
+        // An autoupdating calendar must not change beneath a cached interval.
+        var calendar = calendar == .autoupdatingCurrent ? Calendar.current : calendar
+        if calendar.timeZone == .autoupdatingCurrent { calendar.timeZone = .current }
+        return calendar
+    }
+
+    func interval(startingOn day: Date, calendar: Calendar) -> DateInterval {
+        let startMinute = UserProfile.clampedWorkMinute(startMinute)
+        let endMinute = UserProfile.clampedWorkMinute(endMinute)
+        let key = ClockKey(day: day, calendar: calendar, startMinute: startMinute, endMinute: endMinute)
+        let hit = cache.withLock { entries -> DateInterval? in
+            if let first = entries.0, first.key == key { return first.interval }
+            if let second = entries.1, second.key == key { return second.interval }
+            return nil
+        }
+        if let hit { return hit }
+
+        let endDay: Date
+        if endMinute <= startMinute, let next = calendar.date(byAdding: .day, value: 1, to: day) {
+            endDay = calendar.startOfDay(for: next)
+        } else {
+            endDay = day
+        }
+        let start = Self.clockDate(minute: startMinute, on: day, calendar: calendar)
+        let end = Self.clockDate(minute: endMinute, on: endDay, calendar: calendar)
+        // A skipped clock interval during a DST change can have zero duration.
+        let interval = DateInterval(start: start, end: max(end, start))
+        let hours = Hours(key: key, interval: interval)
+        cache.withLock { $0 = (hours, $0.0) }
+        return interval
+    }
+
+    private static func clockDate(minute: Int, on day: Date, calendar: Calendar) -> Date {
+        // The caller already resolved the civil day's start. Searching from
+        // one second earlier includes midnight and leaves DST gaps and folds
+        // to Foundation, including days on which midnight did not exist.
+        let clock = DateComponents(hour: minute / 60, minute: minute % 60, second: 0)
+        return calendar.nextDate(
+            after: day.addingTimeInterval(-1), matching: clock,
+            matchingPolicy: .nextTime, repeatedTimePolicy: .first
+        ) ?? day
     }
 }
 

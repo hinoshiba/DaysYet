@@ -611,8 +611,9 @@ enum TimeProgressCalculator {
             return boundary > now && boundary <= end ? [boundary] : []
         }
 
-        let schedule = profile.activitySchedule(for: kind).normalized
-        guard !schedule.activeWeekdays.isEmpty else { return [] }
+        let schedule = profile.activitySchedule(for: kind)
+        guard schedule.activeWeekdays.contains(where: (1...7).contains) else { return [] }
+        let calendar = ActivitySchedule.fixedCalendar(calendar)
         let today = calendar.startOfDay(for: now)
         var day = calendar.date(byAdding: .day, value: -1, to: today)
             .map { calendar.startOfDay(for: $0) } ?? today
@@ -620,7 +621,7 @@ enum TimeProgressCalculator {
         while day <= end {
             var boundaries = [day]
             if schedule.activeWeekdays.contains(calendar.component(.weekday, from: day)) {
-                let interval = activityInterval(startingOn: day, schedule: schedule, calendar: calendar)
+                let interval = schedule.interval(startingOn: day, calendar: calendar)
                 boundaries += [interval.start, interval.end]
             }
             for date in boundaries where date > now && date <= end {
@@ -677,44 +678,23 @@ enum TimeProgressCalculator {
     }
 
     private static func activityInterval(schedule: ActivitySchedule, now: Date, calendar: Calendar) -> DateInterval? {
-        let schedule = schedule.normalized
+        guard !schedule.activeWeekdays.isEmpty else { return nil }
+        let calendar = ActivitySchedule.fixedCalendar(calendar)
         let today = calendar.startOfDay(for: now)
         let todayIsActive = schedule.activeWeekdays.contains(calendar.component(.weekday, from: today))
-        let todayInterval = activityInterval(startingOn: today, schedule: schedule, calendar: calendar)
-        if schedule.endMinute <= schedule.startMinute,
+        let overnight = UserProfile.clampedWorkMinute(schedule.endMinute) <= UserProfile.clampedWorkMinute(schedule.startMinute)
+        guard todayIsActive || overnight else { return nil }
+        let todayInterval = schedule.interval(startingOn: today, calendar: calendar)
+        if overnight,
            now < todayInterval.start,
            let yesterday = calendar.date(byAdding: .day, value: -1, to: today),
            schedule.activeWeekdays.contains(calendar.component(.weekday, from: yesterday)) {
-            let previous = activityInterval(startingOn: yesterday, schedule: schedule, calendar: calendar)
+            let previous = schedule.interval(startingOn: calendar.startOfDay(for: yesterday), calendar: calendar)
             // An enabled overnight period remains active into an Off weekday.
             // On enabled days retain its completed state until the next start.
             if now < previous.end || todayIsActive { return previous }
         }
         return todayIsActive ? todayInterval : nil
-    }
-
-    private static func activityInterval(
-        startingOn day: Date,
-        schedule: ActivitySchedule,
-        calendar: Calendar
-    ) -> DateInterval {
-        let startMinute = UserProfile.clampedWorkMinute(schedule.startMinute)
-        let endMinute = UserProfile.clampedWorkMinute(schedule.endMinute)
-        let endDay = endMinute <= startMinute
-            ? calendar.date(byAdding: .day, value: 1, to: day) ?? day
-            : day
-        let start = clockDate(minute: startMinute, on: day, calendar: calendar)
-        let end = clockDate(minute: endMinute, on: endDay, calendar: calendar)
-        // A skipped clock interval during a DST change can have zero duration.
-        // It is complete at that instant, rather than becoming negative.
-        return DateInterval(start: start, end: max(end, start))
-    }
-
-    private static func clockDate(minute: Int, on day: Date, calendar: Calendar) -> Date {
-        calendar.date(
-            bySettingHour: minute / 60, minute: minute % 60, second: 0, of: day,
-            matchingPolicy: .nextTime, repeatedTimePolicy: .first, direction: .forward
-        ) ?? calendar.startOfDay(for: day)
     }
 
     private static func targetDate(from birthDate: Date, years: Double, calendar: Calendar) -> Date {
