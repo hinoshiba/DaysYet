@@ -418,16 +418,37 @@ struct MacWidgetAttachmentReveal: Shape {
     let edge: MacWidgetEdge
     let focusFrame: CGRect
     var progress: CGFloat
-    var finalSurface: CGPath? = nil
+    private let surface: Path?
+
+    init(edge: MacWidgetEdge, focusFrame: CGRect, progress: CGFloat, finalSurface: CGPath? = nil) {
+        self.edge = edge
+        self.focusFrame = focusFrame
+        self.progress = progress
+        // Snapshot even a mutable caller's path before handing it to SwiftUI.
+        surface = finalSurface.flatMap { $0.copy() }.map { Path($0) }
+    }
+
+    /// Only compute the deformed outline if a neighboring ring reaches its
+    /// reveal threshold. All such rings share that path for this frame.
+    func contentOpacities(for rings: [CGRect], in bounds: CGRect) -> [Double] {
+        var outline: CGPath?
+        return rings.map { contentOpacity(for: $0, in: bounds, outline: &outline) }
+    }
+
+    func contentOpacity(for ring: CGRect, in bounds: CGRect) -> Double {
+        var outline: CGPath?
+        return contentOpacity(for: ring, in: bounds, outline: &outline)
+    }
 
     /// Wait until the whole ring and its antialiasing margin fit, then reveal
     /// its glyphs together instead of wiping through half a number or stroke.
-    func contentOpacity(for ring: CGRect, in bounds: CGRect) -> Double {
+    private func contentOpacity(for ring: CGRect, in bounds: CGRect, outline: inout CGPath?) -> Double {
         if abs(ring.midX - focusFrame.midX) < 0.001,
            abs(ring.midY - focusFrame.midY) < 0.001 { return 1 }
         let t = min(max(progress.isFinite ? progress : 0, 0), 1)
         guard t < 1 else { return 1 }
-        if finalSurface != nil {
+        guard t > 0 else { return 0 }
+        if surface != nil {
             // The surface briefly overshoots and recovers. Keep content on a
             // later, monotonic clock so an already exposed ring never retreats
             // behind a moving meniscus.
@@ -438,7 +459,8 @@ struct MacWidgetAttachmentReveal: Shape {
             let opacity = envelope.contentOpacity(for: ring, in: bounds)
             guard opacity > 0 else { return 0 }
             let padded = ring.offsetBy(dx: bounds.minX, dy: bounds.minY).insetBy(dx: -1, dy: -1)
-            let outline = liquidOutline(in: bounds)
+            if outline == nil { outline = liquidOutline(in: bounds) }
+            guard let outline else { return 0 }
             let corners = [CGPoint(x: padded.minX, y: padded.minY), CGPoint(x: padded.maxX, y: padded.minY),
                            CGPoint(x: padded.minX, y: padded.maxY), CGPoint(x: padded.maxX, y: padded.maxY)]
             return corners.allSatisfy({ outline.contains($0) }) ? opacity : 0
@@ -446,16 +468,25 @@ struct MacWidgetAttachmentReveal: Shape {
         let padded = ring.offsetBy(dx: bounds.minX, dy: bounds.minY).insetBy(dx: -1, dy: -1)
         let corners = [CGPoint(x: padded.minX, y: padded.minY), CGPoint(x: padded.maxX, y: padded.minY),
                        CGPoint(x: padded.minX, y: padded.maxY), CGPoint(x: padded.maxX, y: padded.maxY)]
+        let fadeDuration: CGFloat = 0.18
         var lower: CGFloat = 0
         var upper: CGFloat = 1
         for _ in 0..<10 {
             var candidate = self
             candidate.progress = (lower + upper) / 2
             let outline = candidate.path(in: bounds)
-            if corners.allSatisfy({ outline.contains($0) }) { upper = candidate.progress }
-            else { lower = candidate.progress }
+            // The ten-step threshold stays between lower and upper. Once the
+            // whole interval implies hidden or fully visible, the rest of the
+            // probes cannot affect the result.
+            if corners.allSatisfy({ outline.contains($0) }) {
+                upper = candidate.progress
+                if t - upper >= fadeDuration { return 1 }
+            } else {
+                lower = candidate.progress
+                if lower >= t { return 0 }
+            }
         }
-        let span = min(0.18, 1 - upper)
+        let span = min(fadeDuration, 1 - upper)
         guard span > 0 else { return 0 }
         let fade = min(max((t - upper) / span, 0), 1)
         return Double(fade * fade * (3 - 2 * fade))
@@ -486,7 +517,7 @@ struct MacWidgetAttachmentReveal: Shape {
     }
 
     func path(in rect: CGRect) -> Path {
-        if let finalSurface {
+        if let finalSurface = surface?.cgPath {
             var offset = CGAffineTransform(translationX: rect.minX, y: rect.minY)
             let final = finalSurface.copy(using: &offset) ?? finalSurface
             guard progress < 1 else { return Path(final) }
@@ -503,7 +534,7 @@ struct MacWidgetAttachmentReveal: Shape {
     }
 
     private func liquidOutline(in rect: CGRect) -> CGPath {
-        guard let finalSurface else { return revealPath(in: rect).cgPath }
+        guard let finalSurface = surface?.cgPath else { return revealPath(in: rect).cgPath }
         let t = min(max(progress.isFinite ? progress : 0, 0), 1)
         let phase = CGFloat(MacWidgetDragMotion.unfoldPhase(coalescence: 1 - t))
         let vertical = edge == .left || edge == .right
@@ -698,6 +729,12 @@ struct MacWidgetDragOverlay: View {
                                            width: visual.focusFrame.width, height: visual.focusFrame.height)
                         let reveal = MacWidgetAttachmentReveal(edge: edge, focusFrame: focus,
                             progress: 1 - visual.coalescence, finalSurface: visual.attachmentSurface)
+                        let rings = visual.attachmentRingFrames.map { frame in
+                            CGRect(x: frame.minX - visual.widgetFrame.minX,
+                                   y: visual.widgetFrame.maxY - frame.maxY,
+                                   width: frame.width, height: frame.height)
+                        }
+                        let opacities = reveal.contentOpacities(for: rings, in: CGRect(origin: .zero, size: rect.size))
                         // The thin top strip can occupy a fractional image row.
                         // Preserve its native RGBA instead of replacing that
                         // antialiased edge with the vector surface's alpha.
@@ -711,16 +748,13 @@ struct MacWidgetDragOverlay: View {
                             ZStack(alignment: .topLeading) {
                             Image(nsImage: widgetImage).resizable().interpolation(.high)
                                 .frame(width: rect.width, height: rect.height)
-                            ForEach(Array(visual.attachmentRingFrames.enumerated()), id: \.offset) { _, frame in
-                                let ring = CGRect(x: frame.minX - visual.widgetFrame.minX,
-                                                  y: visual.widgetFrame.maxY - frame.maxY,
-                                                  width: frame.width, height: frame.height)
+                            ForEach(rings.indices, id: \.self) { index in
+                                let ring = rings[index]
                                 if abs(ring.midX - focus.midX) >= 0.001 || abs(ring.midY - focus.midY) >= 0.001 {
                                     let cover = ring.insetBy(dx: -1, dy: -1)
                                     Rectangle().fill(MacWidgetStyle.background)
                                         .frame(width: cover.width, height: cover.height)
-                                        .opacity(1 - reveal.contentOpacity(for: ring,
-                                            in: CGRect(origin: .zero, size: rect.size)))
+                                        .opacity(1 - opacities[index])
                                         .offset(x: cover.minX, y: cover.minY)
                                 }
                             }

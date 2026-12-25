@@ -4,6 +4,42 @@ import XCTest
 @testable import DaysYetMac
 
 final class MacWidgetDragMorphTests: XCTestCase {
+    func testRevealKeepsAnImmutableCopyOfTheDestination() {
+        let surface = CGMutablePath()
+        let bounds = CGRect(x: 0, y: 0, width: 52, height: 280)
+        surface.addRoundedRect(in: bounds, cornerWidth: 14, cornerHeight: 14)
+        let reveal = MacWidgetAttachmentReveal(edge: .left, focusFrame: bounds,
+                                                progress: 1, finalSurface: surface)
+        let expected = reveal.path(in: bounds)
+        surface.addRect(CGRect(x: 80, y: 400, width: 40, height: 50))
+        XCTAssertEqual(reveal.path(in: bounds), expected)
+        XCTAssertEqual(expected.boundingRect, bounds)
+    }
+
+    func testBatchedRingOpacityMatchesIndependentRevealsOnAllEdges() {
+        for edge in MacWidgetEdge.allCases {
+            let vertical = edge == .left || edge == .right
+            let size = vertical ? CGSize(width: 46, height: 384) : CGSize(width: 384, height: 46)
+            let bounds = CGRect(origin: CGPoint(x: 4.5, y: -1.25), size: size)
+            let destination = CGPath(roundedRect: CGRect(origin: .zero, size: size),
+                                     cornerWidth: 12, cornerHeight: 12, transform: nil)
+            let rings = (0..<8).map { i in
+                let center = CGFloat(i) * 48 + 7
+                return CGRect(x: vertical ? 6 : center, y: vertical ? center : 6, width: 33.5, height: 33.5)
+            }
+            for surface in [nil, destination] {
+                for step in 0...32 {
+                    let reveal = MacWidgetAttachmentReveal(edge: edge, focusFrame: rings[2],
+                        progress: CGFloat(step) / 32, finalSurface: surface)
+                    let single = rings.map { reveal.contentOpacity(for: $0, in: bounds) }
+                    XCTAssertEqual(reveal.contentOpacities(for: rings, in: bounds), single)
+                    XCTAssertEqual(single[2], 1)
+                    XCTAssertTrue(reveal.contentOpacities(for: [], in: bounds).isEmpty)
+                }
+            }
+        }
+    }
+
     func testVisualFollowingIsBoundedAndIndependentOfRefreshRate() {
         let initial = MacWidgetDragVisual(widgetFrame: .zero, focusFrame: .zero,
             circleFrame: NSRect(x: 0, y: 0, width: 40, height: 40), coalescence: 1)
