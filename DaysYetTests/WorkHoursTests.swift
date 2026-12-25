@@ -167,6 +167,65 @@ final class WorkHoursTests: XCTestCase {
         XCTAssertEqual(atReset.targetDate, try date(7, 9))
     }
 
+    func testActivityHoursFollowCopiedClockEditsAndWeekdayChanges() throws {
+        let now = try date(7, 11)
+        let profile = dailyWorkProfile
+        let original = snapshot(profile, at: now)
+        XCTAssertEqual(original.targetDate, try date(7, 18))
+
+        var copy = profile
+        copy.workActivity.startMinute = 10 * 60
+        copy.workActivity.endMinute = 16 * 60
+        copy.workActivity.name = "Training"
+        let edited = snapshot(copy, at: now)
+        XCTAssertEqual(edited.title, "Training")
+        XCTAssertEqual(edited.targetDate, try date(7, 16))
+        XCTAssertEqual(edited.elapsedFraction, 1.0 / 6, accuracy: 0.000_001)
+        copy.workActivity.activeWeekdays.remove(calendar.component(.weekday, from: now))
+        let off = snapshot(copy, at: now)
+        XCTAssertTrue(off.isOff)
+        XCTAssertEqual(off.remainingFraction, 0)
+        XCTAssertEqual(snapshot(profile, at: now), original)
+
+        let encoded = try JSONEncoder().encode(profile.workActivity)
+        let restored = try JSONDecoder().decode(ActivitySchedule.self, from: encoded)
+        XCTAssertEqual(restored, profile.workActivity)
+        let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        XCTAssertEqual(Set(fields.keys), ["name", "startMinute", "endMinute", "activeWeekdays"])
+    }
+
+    func testActivityHoursDistinguishCalendarsThatShareTheSameMidnight() throws {
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2024, month: 3, day: 10, hour: 12)))
+        var newYork = calendar
+        newYork.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        var fixed = calendar
+        fixed.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: -5 * 3_600))
+        XCTAssertEqual(newYork.startOfDay(for: now), fixed.startOfDay(for: now))
+        let profile = dailyWorkProfile
+        let local = TimeProgressCalculator.dateInterval(for: .workday, profile: profile, now: now, calendar: newYork)
+        let other = TimeProgressCalculator.dateInterval(for: .workday, profile: profile, now: now, calendar: fixed)
+        XCTAssertEqual(other.start.timeIntervalSince(local.start), 3_600)
+        XCTAssertEqual(other.end.timeIntervalSince(local.end), 3_600)
+        XCTAssertEqual(
+            TimeProgressCalculator.dateInterval(for: .workday, profile: profile, now: now, calendar: newYork),
+            local
+        )
+    }
+
+    func testFallBackStartsAtTheFirstOccurrenceAndKeepsTheSameEnd() throws {
+        var local = calendar
+        local.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        var profile = dailyWorkProfile
+        profile.workStartMinute = 90
+        profile.workEndMinute = 150
+        let first = try XCTUnwrap(calendar.date(from: DateComponents(year: 2024, month: 11, day: 3, hour: 5, minute: 30)))
+        for now in [first, first.addingTimeInterval(3_600)] {
+            let interval = TimeProgressCalculator.dateInterval(for: .workday, profile: profile, now: now, calendar: local)
+            XCTAssertEqual(interval.start, first)
+            XCTAssertEqual(interval.duration, 7_200)
+        }
+    }
+
     func testDaylightSavingShiftUsesLocalClockAndActualElapsedDuration() throws {
         var local = calendar
         local.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
