@@ -5,6 +5,52 @@ import XCTest
 final class MacWidgetPlacementTests: XCTestCase {
     private let desktop = NSRect(x: 80, y: 40, width: 1440, height: 900)
 
+    func testCachedHitTestingTracksAnimatedGeometryAcrossEveryEdge() {
+        let cache = MacWidgetSurface.HitTestCache()
+        let fullCount = MetricKind.allCases.count
+        var hits = 0
+        var misses = 0
+        for edge in MacWidgetEdge.allCases {
+            let size = MacWidgetPlacement.frame(in: desktop, edge: edge, position: 0.5, expanded: true,
+                                                metricCount: fullCount, hoverScale: 1.8, detailScale: 1.5).size
+            for step in 0...13 {
+                let selected: CGFloat = step >= 1 ? 1.75 : 0
+                let count = step >= 2 ? fullCount : 3
+                let magnifications: [Int: CGFloat] = step >= 3 && step < 13 ? [1: 1.8] : [:]
+                let progress: CGFloat? = step == 4 ? 0.3 : step == 5 ? 0 : nil
+                let scale: Double = step >= 7 ? 0.9 : 1
+                let hover: Double = step >= 8 ? 1.8 : 1
+                let detail: Double = step >= 9 ? 1.5 : 1
+                let inset: CGFloat = step >= 10 ? 32 : 0
+                let notch: CGFloat = step >= 11 ? 190 : 0
+                let bounds = step >= 12 ? CGSize(width: size.width + 21, height: size.height + 7) : size
+                let reference = MacWidgetSurface.path(in: bounds, edge: edge, selectedIndex: selected,
+                    scale: scale, topCameraInset: inset, topNotchWidth: notch, metricCount: count,
+                    hoverScale: hover, detailScale: detail, magnifications: magnifications, sideExpansion: progress)
+                let camera = MacWidgetSurface.topCameraHoverFrame(in: bounds, scale: scale,
+                    topCameraInset: inset, topNotchWidth: notch)
+
+                for x in -1...24 {
+                    for y in -1...24 {
+                        let point = CGPoint(x: bounds.width * CGFloat(x) / 24, y: bounds.height * CGFloat(y) / 24)
+                        let expected = edge == .top && point.y < inset
+                            ? camera.contains(point) : reference.contains(point)
+                        let actual = MacWidgetSurface.contains(point, in: bounds, edge: edge, selectedIndex: selected,
+                            scale: scale, topCameraInset: inset, topNotchWidth: notch, metricCount: count,
+                            hoverScale: hover, detailScale: detail, magnifications: magnifications,
+                            sideExpansion: progress, cache: cache)
+                        guard actual == expected else {
+                            return XCTFail("Hit mismatch for \(edge) at step \(step), point \(point)")
+                        }
+                        if actual { hits += 1 } else { misses += 1 }
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan(hits, 0)
+        XCTAssertGreaterThan(misses, 0)
+    }
+
     func testMagnifiedRingsStayInsideTheirSurfaceAndFixedHoverRow() {
         // Cover a normal rail and the most compressed supported row count.
         for (count, availableHeight) in [(3, CGFloat(900)), (MetricKind.allCases.count, CGFloat(230))] {
