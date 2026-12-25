@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 #if os(macOS)
 @testable import DaysYetMac
@@ -6,6 +7,88 @@ import XCTest
 #endif
 
 final class OnboardingTests: XCTestCase {
+#if DEBUG
+    @MainActor
+    func testScreenshotLaunchesNeverReadSaveOrResetTheRealProfile() {
+        for arguments in [
+            ["--screenshot-onboarding"],
+            ["--screenshot-mode"],
+            ["--screenshot-mode", "--screenshot-onboarding"]
+        ] {
+            var loads = 0
+            var saves = 0
+            var resets = 0
+            func load() -> UserProfile {
+                loads += 1
+                var saved = UserProfile.initial
+                saved.customTargetName = "Saved"
+                return saved
+            }
+            let store = ProfileStore(
+                profile: load(),
+                launchArguments: arguments,
+                resetProfile: { resets += 1 },
+                saveProfile: { _ in saves += 1 }
+            )
+            XCTAssertNotEqual(store.profile.customTargetName, "Saved")
+            XCTAssertEqual(store.profile.isConfigured, !arguments.contains("--screenshot-onboarding"))
+            store.completeOnboarding(birthDate: nil, healthyLifeYears: 80)
+            store.update { $0.customTargetName = "Sample" }
+            XCTAssertTrue(store.profile.isConfigured)
+            XCTAssertEqual(store.profile.customTargetName, "Sample")
+            store.reset()
+            XCTAssertFalse(store.profile.isConfigured)
+            XCTAssertEqual(loads, 0)
+            XCTAssertEqual(saves, 0)
+            XCTAssertEqual(resets, 0)
+        }
+    }
+#endif
+
+    @MainActor
+    func testOrdinaryEditsAndResetsPersistEvenWhenLaunchOverridesAreIgnored() {
+        var saved: [UserProfile] = []
+        var resets = 0
+        var initial = UserProfile.initial
+        initial.customTargetName = "Saved"
+        let store = ProfileStore(
+            profile: initial, appliesLaunchArguments: false,
+            launchArguments: ["--screenshot-onboarding"],
+            resetProfile: { resets += 1 },
+            saveProfile: { saved.append($0) }
+        )
+        XCTAssertEqual(store.profile, initial)
+        store.completeOnboarding(birthDate: nil, healthyLifeYears: 85)
+        XCTAssertEqual(saved, [store.profile])
+        store.reset()
+        XCTAssertEqual(resets, 1)
+        XCTAssertFalse(store.profile.isConfigured)
+        store.update { $0.customTargetName = "Next" }
+        XCTAssertEqual(saved.count, 2)
+        XCTAssertEqual(saved.last?.customTargetName, "Next")
+    }
+
+    @MainActor
+    func testUnchangedNormalizedSettingsSkipPublicationAndStorage() {
+        var saved = 0
+        let store = ProfileStore(profile: .initial, appliesLaunchArguments: false, saveProfile: { _ in saved += 1 })
+        store.update { $0.dailyActivity.startMinute = 0 }
+        XCTAssertEqual(saved, 1)
+        var published = 0
+        let subscription = store.$profile.dropFirst().sink { _ in published += 1 }
+        defer { subscription.cancel() }
+        store.setDashboardMetric(.week, at: 0)
+        store.setCircleWidgetMetric(.week, at: 0)
+        store.update { $0.dailyActivity.startMinute = -5 }
+        store.update { $0.widgetTheme = .vividNight }
+        XCTAssertEqual(published, 0)
+        XCTAssertEqual(saved, 1)
+        store.update { $0.widgetTheme = .softDawn }
+        XCTAssertEqual(published, 1)
+        XCTAssertEqual(saved, 2)
+        XCTAssertEqual(store.profile.widgetTheme, .softDawn)
+    }
+
     @MainActor
     func testDeferringSetupPersistsWithoutSavingDraftValuesOrChangingTargetDate() throws {
         var original = UserProfile.initial

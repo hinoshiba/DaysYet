@@ -294,10 +294,10 @@ final class CircleWidgetConfigurationTests: XCTestCase {
     func testAddReorderAndDeletePersistTheDisplayedOrderAndEnforceLimits() throws {
         var saved: UserProfile?
         var saveCount = 0
-        let store = ProfileStore(profile: .initial, appliesLaunchArguments: false) {
+        let store = ProfileStore(profile: .initial, appliesLaunchArguments: false, saveProfile: {
             saved = $0
             saveCount += 1
-        }
+        })
         for metric in [MetricKind.study, .workday, .study, .customLife] {
             store.addCircleWidgetMetric(metric)
         }
