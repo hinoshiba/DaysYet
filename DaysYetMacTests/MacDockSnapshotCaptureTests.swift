@@ -96,6 +96,55 @@ final class MacDockSnapshotCaptureTests: XCTestCase {
         XCTAssertNil(region(original.items, frames.map { $0.offsetBy(dx: 4, dy: 0) }))
     }
 
+    func testReversedOrCollapsedBoundsCannotAuthorizeCapture() throws {
+        let screen = NSRect(x: 0, y: 0, width: 1200, height: 900)
+        let bounds = dockBounds(edge: .bottom, screen: screen)
+        let frames = bounds.items.filter(\.isApplication).map(\.frame)
+        let first = try XCTUnwrap(frames.first)
+        let reversed = NSRect(x: first.maxX, y: first.minY, width: -first.width, height: first.height)
+        let collapsed = NSRect(x: 1e30, y: 0, width: 1, height: 1)
+        for invalid in [reversed, collapsed, NSRect.infinite] {
+            XCTAssertFalse(Geometry.isFinite(invalid))
+            XCTAssertNil(Geometry.quartzRect(invalid, primaryScreenMaxY: 900))
+        }
+        XCTAssertFalse(Geometry.approximatelyEqual(reversed, first))
+        var badFrames = frames
+        badFrames[0] = reversed
+        XCTAssertNil(Geometry.region(bounds: bounds, layoutFrames: badFrames,
+            edge: .bottom, screenFrame: screen, primaryScreenMaxY: 900, scale: 2))
+        let reversedList = NSRect(x: 0, y: 100, width: 1200, height: -100)
+        XCTAssertNil(Geometry.region(bounds: .init(listFrame: reversedList, items: bounds.items),
+            layoutFrames: frames, edge: .bottom, screenFrame: screen, primaryScreenMaxY: 900, scale: 2))
+    }
+
+    func testAmbiguousAppMatchIsRejectedAndReorderingIsAllowed() throws {
+        let screen = NSRect(x: 0, y: 0, width: 1200, height: 900)
+        let original = dockBounds(edge: .bottom, screen: screen)
+        let frames = original.items.filter(\.isApplication).map(\.frame)
+        func region(_ bounds: Geometry.DockBounds, _ layout: [NSRect]) -> Geometry.Region? {
+            Geometry.region(bounds: bounds, layoutFrames: layout,
+                edge: .bottom, screenFrame: screen, primaryScreenMaxY: 900, scale: 2)
+        }
+        let expected = try XCTUnwrap(region(original, frames))
+        XCTAssertEqual(region(original, frames.reversed()), expected)
+        XCTAssertEqual(region(original, frames.map { $0.offsetBy(dx: 2, dy: 0) }), expected)
+        var items = original.items
+        items[1] = .init(frame: frames[0].offsetBy(dx: 1, dy: 0), isApplication: true, isTrash: false)
+        let ambiguous = Geometry.DockBounds(listFrame: nil, items: items)
+        XCTAssertNil(region(ambiguous, items.filter(\.isApplication).map(\.frame)))
+    }
+
+    func testFiniteButUnrepresentablePixelDimensionsAreRejected() {
+        let screen = NSRect(x: 0, y: 0, width: 1e22, height: 900)
+        let application = NSRect(x: 40, y: 4, width: 1e21, height: 44)
+        let items = [
+            Geometry.Item(frame: application, isApplication: true, isTrash: false),
+            Geometry.Item(frame: NSRect(x: 4, y: 4, width: 30, height: 44), isApplication: false, isTrash: true)
+        ]
+        XCTAssertNil(Geometry.region(bounds: .init(listFrame: nil, items: items), layoutFrames: [application],
+            edge: .bottom, screenFrame: screen, primaryScreenMaxY: 900, scale: 2))
+    }
+
     func testWrongEdgeOffscreenNonfiniteAndOversizedDockBoundsFailClosed() {
         let screen = NSRect(x: 0, y: 0, width: 1200, height: 900)
         let original = dockBounds(edge: .bottom, screen: screen)

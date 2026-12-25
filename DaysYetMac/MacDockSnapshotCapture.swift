@@ -50,15 +50,20 @@ enum MacDockSnapshotGeometry {
     }
 
     static func isFinite(_ frame: CGRect) -> Bool {
-        [frame.origin.x, frame.origin.y, frame.size.width, frame.size.height,
-         frame.maxX, frame.maxY].allSatisfy(\.isFinite)
-            && frame.width > 0 && frame.height > 0
+        // Standardized CGRect accessors can hide negative AX dimensions.
+        guard frame.size.width > 0, frame.size.height > 0, !frame.isInfinite else { return false }
+        let right = frame.origin.x + frame.size.width
+        let top = frame.origin.y + frame.size.height
+        return right.isFinite && top.isFinite && right > frame.origin.x && top > frame.origin.y
     }
 
     static func approximatelyEqual(_ first: CGRect, _ second: CGRect, tolerance: CGFloat = 1) -> Bool {
-        isFinite(first) && isFinite(second)
-            && abs(first.minX - second.minX) <= tolerance
-            && abs(first.minY - second.minY) <= tolerance
+        isFinite(first) && isFinite(second) && equalEdges(first, second, tolerance: tolerance)
+    }
+
+    private static func equalEdges(_ first: CGRect, _ second: CGRect, tolerance: CGFloat) -> Bool {
+        abs(first.origin.x - second.origin.x) <= tolerance
+            && abs(first.origin.y - second.origin.y) <= tolerance
             && abs(first.maxX - second.maxX) <= tolerance
             && abs(first.maxY - second.maxY) <= tolerance
     }
@@ -79,15 +84,21 @@ enum MacDockSnapshotGeometry {
               bounds.items.filter(\.isTrash).count == 1,
               layoutFrames.allSatisfy({ isFinite($0) && screenFrame.contains($0) }),
               bounds.items.allSatisfy({ isFinite($0.frame) && screenFrame.contains($0.frame) }) else { return nil }
-        let applications = bounds.items.filter(\.isApplication).map(\.frame)
-        guard applications.count == layoutFrames.count else { return nil }
+        var unmatched = bounds.items.compactMap { $0.isApplication ? $0.frame : nil }
+        guard unmatched.count == layoutFrames.count else { return nil }
         // A current layout must match every application in this exact AXList;
         // a second Dock/list or a partially hidden Dock cannot establish bounds.
-        var unmatched = applications
+        // Both collections have already been validated. Reject ambiguity as
+        // soon as it appears and remove matches without shifting the tail.
         for frame in layoutFrames {
-            let matches = unmatched.indices.filter { approximatelyEqual(unmatched[$0], frame, tolerance: 2) }
-            guard matches.count == 1, let match = matches.first else { return nil }
-            unmatched.remove(at: match)
+            var match: Int?
+            for index in unmatched.indices where equalEdges(unmatched[index], frame, tolerance: 2) {
+                guard match == nil else { return nil }
+                match = index
+            }
+            guard let match else { return nil }
+            unmatched.swapAt(match, unmatched.count - 1)
+            unmatched.removeLast()
         }
         guard unmatched.isEmpty, let first = bounds.items.first else { return nil }
         let itemUnion = bounds.items.dropFirst().reduce(first.frame) { $0.union($1.frame) }
@@ -139,11 +150,12 @@ enum MacDockSnapshotGeometry {
         let source = CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
         let displayLocal = CGRect(origin: .zero, size: screenFrame.size)
         guard isFinite(source), displayLocal.contains(source),
+              (screenFrame.width * screenFrame.height).isFinite,
               source.width * source.height <= screenFrame.width * screenFrame.height * 0.25,
               (horizontal ? source.height : source.width) <= screenDepth * 0.25 else { return nil }
-        let width = Int((source.width * scale).rounded())
-        let height = Int((source.height * scale).rounded())
-        guard (1...maximumDimension).contains(width), (1...maximumDimension).contains(height),
+        guard let width = Int(exactly: (source.width * scale).rounded()),
+              let height = Int(exactly: (source.height * scale).rounded()),
+              (1...maximumDimension).contains(width), (1...maximumDimension).contains(height),
               width <= maximumPixels / height else { return nil }
         let globalQuartz = source.offsetBy(dx: quartzScreen.minX, dy: quartzScreen.minY)
         let frame = NSRect(x: globalQuartz.minX, y: primaryScreenMaxY - globalQuartz.maxY,
