@@ -139,6 +139,82 @@ final class OnboardingTests: XCTestCase {
 #endif
 
     @MainActor
+    func testMissingAndUnreadableProfilesHaveDifferentLaunchPaths() throws {
+        let suite = "DaysYetTests.recovery.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let key = "user-profile-v1"
+        XCTAssertEqual(ProfileRepository.read(from: defaults)?.isConfigured, false)
+        XCTAssertNil(defaults.object(forKey: key))
+        defaults.set("unexpected type", forKey: key)
+        XCTAssertNil(ProfileRepository.read(from: defaults))
+        XCTAssertEqual(defaults.string(forKey: key), "unexpected type")
+
+        for invalid in [Data(), Data([0xff]), Data("{}".utf8), Data("{\"birthDate\":0}".utf8)] {
+            defaults.set(invalid, forKey: key)
+            let store = ProfileStore(
+                profile: ProfileRepository.read(from: defaults), appliesLaunchArguments: false,
+                resetProfile: { XCTFail("Unexpected reset") },
+                saveProfile: { _ in XCTFail("Unexpected save") }
+            )
+            XCTAssertTrue(store.needsRecovery)
+            store.completeOnboarding(birthDate: nil, healthyLifeYears: 80)
+            store.update { _ in XCTFail("Unexpected edit") }
+            store.reset()
+            store.retryReadingProfile()
+            XCTAssertTrue(store.needsRecovery)
+            XCTAssertFalse(store.profile.isConfigured)
+            XCTAssertEqual(defaults.data(forKey: key), invalid)
+
+            var restored = UserProfile.initial
+            restored.isConfigured = true
+            restored.customTargetName = "Recovered"
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .millisecondsSince1970
+            let data = try encoder.encode(restored)
+            defaults.set(data, forKey: key)
+            store.retryReadingProfile()
+            XCTAssertFalse(store.needsRecovery)
+            XCTAssertTrue(store.profile.isConfigured)
+            XCTAssertEqual(store.profile.customTargetName, "Recovered")
+            XCTAssertEqual(defaults.data(forKey: key), data)
+        }
+    }
+
+    @MainActor
+    func testRecoveryChecksAgainBeforeDiscardingAndThenResumesEdits() {
+        for repaired in [true, false] {
+            var restores = 0
+            var resets = 0
+            var saved: [UserProfile] = []
+            func read() -> UserProfile? {
+                restores += 1
+                guard repaired, restores > 1 else { return nil }
+                var profile = UserProfile.initial
+                profile.customTargetName = "Keep this"
+                return profile
+            }
+            let store = ProfileStore(
+                profile: read(), appliesLaunchArguments: false,
+                resetProfile: { resets += 1 }, saveProfile: { saved.append($0) }
+            )
+            XCTAssertTrue(store.needsRecovery)
+            store.discardUnreadableProfile()
+            XCTAssertFalse(store.needsRecovery)
+            XCTAssertEqual(resets, repaired ? 0 : 1)
+            if repaired { XCTAssertEqual(store.profile.customTargetName, "Keep this") }
+            XCTAssertTrue(saved.isEmpty)
+            store.update { $0.customTargetName = "New edit" }
+            store.retryReadingProfile()
+            store.discardUnreadableProfile()
+            XCTAssertEqual(restores, 2)
+            XCTAssertEqual(resets, repaired ? 0 : 1)
+            XCTAssertEqual(saved, [store.profile])
+            XCTAssertEqual(store.profile.customTargetName, "New edit")
+        }
+    }
+
+    @MainActor
     func testOrdinaryEditsAndResetsPersistEvenWhenLaunchOverridesAreIgnored() {
         var saved: [UserProfile] = []
         var resets = 0

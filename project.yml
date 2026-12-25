@@ -169,6 +169,7 @@ targets:
       - path: Shared
       - path: DockSupport
       - path: DaysYet/App/ProfileStore.swift
+      - path: DaysYet/App/ProfileRecoveryView.swift
       - path: DaysYet/Design/DaysYetTheme.swift
       - path: LICENSE
         buildPhase: resources

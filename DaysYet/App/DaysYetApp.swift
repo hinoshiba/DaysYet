@@ -6,9 +6,14 @@ struct DaysYetApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
-                .environmentObject(store)
-                .tint(.accentColor)
+            Group {
+                if store.needsRecovery {
+                    ProfileRecoveryView(store: store)
+                } else {
+                    RootView().environmentObject(store)
+                }
+            }
+            .tint(.accentColor)
         }
     }
 }

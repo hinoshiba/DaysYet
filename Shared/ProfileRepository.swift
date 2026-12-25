@@ -4,12 +4,17 @@ enum ProfileRepository {
     static let appGroupIdentifier = "group.com.hinoshiba.daysyet"
     private static let profileKey = "user-profile-v1"
 
+    /// A widget is read-only and may use placeholders while the app offers recovery.
     static func load() -> UserProfile {
-        guard let data = defaults.data(forKey: profileKey),
-              let profile = try? decoder.decode(UserProfile.self, from: data) else {
-            return .initial
-        }
-        return profile
+        read() ?? .initial
+    }
+
+    /// Only a missing key is a fresh install. Keep an unreadable value intact
+    /// until the user retries or confirms deletion in the app.
+    static func read(from store: UserDefaults = defaults) -> UserProfile? {
+        guard let value = store.object(forKey: profileKey) else { return .initial }
+        guard let data = value as? Data else { return nil }
+        return try? decoder.decode(UserProfile.self, from: data)
     }
 
     static func save(_ profile: UserProfile) {
