@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 #if os(macOS)
 @testable import DaysYetMac
@@ -6,6 +7,40 @@ import XCTest
 #endif
 
 final class WidgetLayoutConfigurationTests: XCTestCase {
+    func testPersonalSchedulesAndGoalsUseWidgetPrivacy() {
+        XCTAssertEqual(
+            Set(MetricKind.allCases.filter(\.hasPersonalWidgetContent)),
+            [.healthyLife, .customLife, .activity, .workday, .study]
+        )
+    }
+
+    @MainActor
+    func testPrivacyReplacesCustomGraphicsOnlyForPersonalMetrics() throws {
+        let profile = UserProfile.initial
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+
+        func pixels(_ metric: MetricKind, _ color: Color, privacy: Bool) throws -> Data {
+            let snapshot = TimeProgressCalculator.snapshot(for: metric, profile: profile, now: now)
+            let view = Rectangle()
+                .fill(color)
+                .widgetMetric(snapshot)
+                .frame(width: 48, height: 48)
+                .redacted(reason: privacy ? .privacy : [])
+            let image = try XCTUnwrap(ImageRenderer(content: view).cgImage)
+            return try XCTUnwrap(image.dataProvider?.data) as Data
+        }
+
+        for kind in MetricKind.allCases {
+            XCTAssertNotEqual(
+                try pixels(kind, .red, privacy: false),
+                try pixels(kind, .blue, privacy: false),
+                kind.rawValue
+            )
+            let hidesGraphics = try pixels(kind, .red, privacy: true) == pixels(kind, .blue, privacy: true)
+            XCTAssertEqual(hidesGraphics, kind.hasPersonalWidgetContent, kind.rawValue)
+        }
+    }
+
     func testDefaultWidgetFollowsBothLayoutsWithoutLosingTheirSelections() {
         let configuration = DaysYetConfigurationIntent()
         var profile = UserProfile.initial

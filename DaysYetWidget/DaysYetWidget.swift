@@ -178,8 +178,7 @@ private struct WidgetMetricRow: View {
                 progressBar
             }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(snapshot.accessibilitySummary)
+        .widgetMetric(snapshot)
     }
 
     @ViewBuilder

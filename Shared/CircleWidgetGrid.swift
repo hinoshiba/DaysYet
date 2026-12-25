@@ -163,9 +163,7 @@ private struct CircleWidgetMetric: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .foregroundStyle(usesThemeForeground ? AnyShapeStyle(palette.foreground) : AnyShapeStyle(Color.primary))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(snapshot.accessibilitySummary)
-        .privacySensitive(snapshot.kind == .healthyLife || snapshot.kind == .customLife)
+        .widgetMetric(snapshot)
     }
 
     private func valueLabel(layout: CircleWidgetTextLayout, isPercentage: Bool) -> Text {
