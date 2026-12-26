@@ -22,3 +22,18 @@
 - Never commit signing identity fingerprints, certificate subject names, personal names, Team IDs, Keychain paths, or signing-identity discovery output.
 - Public CI must build without signing. Release signing is performed only in an authorized private environment, with credentials resolved at build time from Keychain or the private secret store.
 - If signing material may have entered the working tree or Git history, stop. Do not merely delete it in a later commit. Use the private security reporting process and revoke or rotate the affected credential before continuing.
+
+## Reserved App Store tags
+
+Reserve `appstore-ios-vX.Y.Z-buildN` and `appstore-macos-vX.Y.Z-buildN` for the release owner.
+
+- Keep public CI and Xcode Cloud verification separate from distribution.
+  A pull request, branch change, or ordinary version tag does not authorize
+  an App Store upload or submission.
+- Only a protected, signed, annotated tag matching a privately approved
+  `main` commit, platform, version, and build may start the private release
+  process. That approval includes App Review submission and automatic
+  publication after Apple approves the version.
+- Keep manual release checks in effect. Stop on missing approval, failed
+  checks, or a conflicting upload. Never move or reuse a release tag.
+- Approve iOS and macOS independently, even when the versions match.
