@@ -1,7 +1,40 @@
 import SwiftUI
 import UIKit
 
+#if DEBUG && targetEnvironment(simulator)
+/// Hosted unit tests need a connected scene, but starting the regular app
+/// would also open the shared profile and widget store.
+/// UI tests launch the regular app in a separate process.
 @main
+@MainActor
+enum SimulatorEntry {
+    static func main() {
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            || NSClassFromString("XCTestCase") != nil {
+            UnitTestHost.main()
+        } else {
+            DaysYetApp.main()
+        }
+    }
+}
+
+@MainActor
+struct UnitTestHost: App {
+    private(set) static var started = false
+
+    init() {
+        Self.started = true
+    }
+
+    var body: some Scene {
+        WindowGroup { Color.clear }
+    }
+}
+#endif
+
+#if !DEBUG || !targetEnvironment(simulator)
+@main
+#endif
 struct DaysYetApp: App {
     @UIApplicationDelegateAdaptor(ProfileSnapshotPrivacy.self) private var privacy
     @StateObject private var store = ProfileStore()
